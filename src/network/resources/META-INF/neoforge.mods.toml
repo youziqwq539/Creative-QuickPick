@@ -1,0 +1,13 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="quickpick_network"
+version="1.0.0"
+displayName="QuickPick multiplayer checks"
+[[dependencies.quickpick_network]]
+modId="creative_quickpick"
+type="required"
+versionRange="[0,)"
+ordering="AFTER"
+side="CLIENT"

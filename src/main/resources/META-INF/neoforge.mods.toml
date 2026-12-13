@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="creative_quickpick"
+version="${version}"
+displayName="Creative QuickPick"
+logoFile="creative_quickpick.png"
+logoBlur=true
+description='''A client-side creative inventory with color, type and name sorting, resizable grids, custom categories and Chinese pinyin search.'''
+
+[[mixins]]
+config="creative_quickpick.mixins.json"
+
+[[dependencies.creative_quickpick]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.248,21.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.creative_quickpick]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
