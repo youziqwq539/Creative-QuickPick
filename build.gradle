@@ -99,3 +99,4 @@ tasks.named('processResources') {
     inputs.property('version', project.version)
     filesMatching('META-INF/neoforge.mods.toml') { expand(version: project.version) }
 }
+tasks.named('jar') { from('LICENSE') { into 'META-INF' } }

@@ -2,23 +2,23 @@
 
 # Creative QuickPick · 创造速取
 
-[Download the beta](https://github.com/youziqwq539/Creative-QuickPick/releases/tag/v0.9.0-beta.3) · [Report an issue](https://github.com/youziqwq539/Creative-QuickPick/issues)
+[Download 1.0.0](https://github.com/youziqwq539/Creative-QuickPick/releases/tag/v1.0.0) · [Report an issue](https://github.com/youziqwq539/Creative-QuickPick/issues)
 
 Find building materials by color, browse stairs and slabs by type, or save your own palettes. Creative QuickPick is a client-side creative inventory for Minecraft Java 1.21.1 with NeoForge 21.1.248 or newer in the 21.1 series. Install the JAR in your client's `mods` folder and open your inventory in Creative mode. The default order stays unchanged until you choose a sort mode.
 
-适用于 Minecraft Java 版 1.21.1 的纯客户端创造物品栏。当前版本为 0.9.0-beta.3，使用 NeoForge 21.1.248 和 Java 21 构建。
+适用于 Minecraft Java 版 1.21.1 的纯客户端创造物品栏。当前版本为 1.0.0，使用 NeoForge 21.1.248 和 Java 21 构建。
 
 ## 安装
 
 1. 使用 Minecraft 1.21.1 的 NeoForge 实例，加载器版本需为 21.1.248 或更新的 21.1.x。
-2. 把 `creative_quickpick-neoforge-1.21.1-0.9.0-beta.3.jar` 放入该客户端实例的 `mods` 目录。升级时先将旧版 JAR 移出该目录，两个版本只保留一个。无需单独安装拼音库、JEI、EMI 或服务端组件。
+2. 把 `creative_quickpick-neoforge-1.21.1-1.0.0.jar` 放入该客户端实例的 `mods` 目录。升级时先将旧版 JAR 移出该目录，两个版本只保留一个。无需单独安装拼音库、JEI、EMI 或服务端组件。
 3. 进入拥有创造权限的世界，按物品栏键，默认为 E。生存模式沿用原版界面。
 
 **多人游戏**　只需在想使用创造速取的客户端安装。已在本机 Minecraft 1.21.1 原版独立服验证，服务器和另一名玩家均无需安装。玩家需要由服务器授予创造模式，无需 OP 权限。
 
 ![按颜色浏览染色方块](docs/colors.png)
 
-## beta.3 新增物品排序
+## 物品排序
 
 点搜索框左边的排序按钮，选择排列方式。窄屏时按钮只显示图标，悬停可查看当前选项。菜单打开后也可以用 ↑ / ↓ 切换、Enter 确认，按 Esc 或点击菜单外取消。
 
@@ -47,7 +47,7 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 | 18 px | 25 × 14，共 350 格 | 30 × 14，共 420 格 |
 | 28 px | 16 × 9，共 144 格 | 19 × 9，共 171 格 |
 
-从 beta.1 或 beta.2 升级可直接沿用分类和设置文件。旧配置缺少 `sort` 时使用“默认”。回退时退出游戏，将 beta.3 的 JAR 换回此前版本即可。
+从 beta.1、beta.2 或 beta.3 升级可直接沿用分类和设置文件。旧配置缺少 `sort` 时使用“默认”。回退时退出游戏，将 1.0.0 的 JAR 换回此前版本即可。
 
 ## 取物与搜索
 
@@ -105,7 +105,7 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 .\gradlew.bat -Psmoke runClient
 ```
 
-测试驱动位于 `src/smoke`，以独立模组加载。它在 `run/0.9.0-beta.3/plain/run` 中创建临时平坦世界、切换中文、验证排序、取物和设置、写入测试用的分类和快捷栏预设、截图并退出。不要把开发测试目录指向实际游玩实例。成功日志含 `[QP-SMOKE] Finished with 0 failure(s)`。
+测试驱动位于 `src/smoke`，以独立模组加载。它在 `run/1.0.0/plain/run` 中创建临时平坦世界、切换中文、验证排序、取物和设置、写入测试用的分类和快捷栏预设、截图并退出。不要把开发测试目录指向实际游玩实例。成功日志含 `[QP-SMOKE] Finished with 0 failure(s)`。
 
 单独验证配方模组时，将相应的测试 JAR 及依赖放进 `run/jei/run/mods` 或 `run/emi/run/mods`，再分别添加 `-Pprofile=jei` 或 `-Pprofile=emi` 运行。交付 JAR 不包含测试驱动及第三方模组。
 
@@ -113,6 +113,12 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 
 ### 独立服务端联机检查
 
-`python tools/check_multiplayer.py` 使用本地 NeoForm 缓存中的官方 1.21.1 服务端和 `dist/0.9.0-beta.3` 中的发布包。需先用 Java 21 在 `run/0.9.0-beta.3/network/vanilla` 初始化专用测试服，并由使用者确认 Minecraft EULA。脚本不会代为接受协议。
+`python tools/check_multiplayer.py` 使用本地 NeoForm 缓存中的官方 1.21.1 服务端和 `dist/1.0.0` 中的发布包。需先用 Java 21 在 `run/1.0.0/network/vanilla` 初始化专用测试服，并由使用者确认 Minecraft EULA。脚本不会代为接受协议。
 
 脚本会为测试服写入专用的服务器配置和白名单。测试服仅绑定 `127.0.0.1`，使用两个本机开发身份，不进行在线账号验证。请保持这个测试目录独立，不要用已有服务器或存档替换它。每次运行会创建新的世界及客户端目录。受测端加载发布包，观察端仅加载独立的观察驱动。联机测试会核对服务端背包、断线重连、旁观玩家手持物品显示和模式切换，结束时关闭两个客户端和测试服。
+
+## License / 许可证
+
+Creative QuickPick is released under the [MIT License](LICENSE). Third-party components retain their respective licenses.
+
+本项目的原创代码和图标采用 [MIT 许可证](LICENSE) 开源。第三方组件沿用各自的许可。
