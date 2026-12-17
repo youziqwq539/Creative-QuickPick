@@ -1,35 +1,36 @@
 package dev.quickpicktest;
 
+import com.mojang.logging.LogUtils;
 import dev.creativequickpick.QuickPickScreen;
 import dev.creativequickpick.data.Library;
+import dev.creativequickpick.data.Settings.RecipeSidebar;
 import dev.creativequickpick.data.Settings.Sort;
 import dev.creativequickpick.search.Catalog;
-import net.neoforged.fml.common.Mod;
-
-import com.mojang.logging.LogUtils;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import net.minecraft.Util;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldOpenFlows;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.util.Util;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -37,21 +38,20 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import org.slf4j.Logger;
 
-import static org.lwjgl.glfw.GLFW.GLFW_KEY_S;
-import static org.lwjgl.glfw.GLFW.GLFW_KEY_W;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+import static com.mojang.blaze3d.platform.InputConstants.*;
 
 /** Included only by -Psmoke. Run in the disposable development game directory. */
-@Mod(value = "quickpick_test", dist = Dist.CLIENT)
-@EventBusSubscriber(modid = "quickpick_test", value = Dist.CLIENT)
-public final class Smoke {
+public final class Smoke implements ClientModInitializer {
     private static final Logger LOG = LogUtils.getLogger();
     private static final String LEVEL = "world";
     private static final String[] QUERIES = {"zsg", "zuanshigao", "钻石gao", "zsgao"};
@@ -64,7 +64,7 @@ public final class Smoke {
     private static boolean done;
     private static ItemStack first, second;
     private static String uid;
-    private static int originalWidth;
+    private static int originalWidth, expandedGridWidth, foldedGridWidth;
     private static ItemStack scrolled;
     private static int heldOffset, anchor;
     private static List<ItemStack> sourceItems;
@@ -73,21 +73,27 @@ public final class Smoke {
     private static final String[] COLOR_MODS = {"another_furniture", "dye_depot", "pomelo_building_materials"};
     private static List<String> modOriginal, modSorted;
 
-    public Smoke() {}
-
     // A slow client may process ten ticks before drawing a single frame.
-    @SubscribeEvent
-    public static void frame(RenderFrameEvent.Post event) {
+    @Override
+    public void onInitializeClient() {
+        if (!FabricLoader.getInstance().isDevelopmentEnvironment()) return;
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) ->
+                ScreenEvents.afterExtract(screen).register((s, graphics, x, y, delta) -> frame()));
+        LevelExtractionEvents.END_EXTRACTION.register(context -> {
+            if (Minecraft.getInstance().gui.screen() == null) frame();
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(Smoke::tick);
+    }
+
+    private static void frame() {
         if (!done && Util.getMillis() >= settleAt) frames++;
     }
 
-    @SubscribeEvent
-    public static void tick(ClientTickEvent.Post event) {
-        if (done || FMLEnvironment.production) return;
-        Minecraft mc = Minecraft.getInstance();
+    private static void tick(Minecraft mc) {
+        if (done) return;
         try {
-            if (Util.getMillis() > DEADLINE) throw new IllegalStateException("Timed out on " + mc.screen);
-            if (mc.getOverlay() != null || frames < 2) return;
+            if (Util.getMillis() > DEADLINE) throw new IllegalStateException("Timed out on " + mc.gui.screen());
+            if (mc.gui.overlay() != null || frames < 2) return;
             if (storage == null) {
                 if (!mc.isGameLoadFinished()) return;
                 Path run = mc.gameDirectory.toPath().toAbsolutePath().normalize();
@@ -96,10 +102,10 @@ public final class Smoke {
                     done = true;
                     return;
                 }
-                if (!(mc.screen instanceof TitleScreen || mc.screen instanceof AccessibilityOnboardingScreen)) return;
+                if (!(mc.gui.screen() instanceof TitleScreen || mc.gui.screen() instanceof AccessibilityOnboardingScreen)) return;
                 if (resources == null) {
                     // Do not call onboarding.onClose(), which would persist an options change.
-                    mc.setScreen(new TitleScreen());
+                    mc.gui.setScreen(new TitleScreen());
                     mc.getLanguageManager().setSelected("zh_cn");
                     resources = mc.reloadResourcePacks();
                     LOG.info("[QP-SMOKE] Reloading zh_cn for this session");
@@ -107,24 +113,24 @@ public final class Smoke {
                 }
                 if (!resources.isDone()) return;
                 resources.join();
-                check("钻石镐".equals(Items.DIAMOND_PICKAXE.getDescription().getString()), "Chinese name loaded");
+                check("钻石镐".equals(I18n.get("item.minecraft.diamond_pickaxe")), "Chinese name loaded");
                 start(mc, run);
                 return;
             }
             if (mc.level == null || mc.player == null || mc.gameMode == null) {
-                if (mc.screen instanceof TitleScreen) throw new IllegalStateException("World load failed");
+                if (mc.gui.screen() instanceof TitleScreen) throw new IllegalStateException("World load failed");
                 return;
             }
             if (!ownWorld(mc)) throw new IllegalStateException("Unexpected world, stopping test actions");
-            if (step == 0 && mc.screen != null && !(mc.screen instanceof PauseScreen)) return;
+            if (step == 0 && mc.gui.screen() != null && !(mc.gui.screen() instanceof PauseScreen)) return;
             if (step == SURVIVAL) {
-                if (mc.gameMode.hasInfiniteItems()) return;
-                check(mc.screen instanceof InventoryScreen, "Server switched player to survival and restored vanilla inventory");
+                if (mc.player.hasInfiniteMaterials()) return;
+                check(mc.gui.screen() instanceof InventoryScreen, "Server switched player to survival and restored vanilla inventory");
                 finish(mc);
                 return;
             }
-            if (!mc.gameMode.hasInfiniteItems()) throw new IllegalStateException("Expected creative mode");
-            mc.getToasts().clear();
+            if (!mc.player.hasInfiniteMaterials()) throw new IllegalStateException("Expected creative mode");
+            mc.gui.toastManager().clear();
             runStep(mc);
             step++;
             frames = 0;
@@ -141,15 +147,11 @@ public final class Smoke {
         Path root = Files.createTempDirectory(run, "qp-smoke-");
         storage = LevelStorageSource.createDefault(root);
         screenshots = Files.createDirectories(run.resolve("screenshots"));
-        GameRules rules = new GameRules();
-        rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, null);
-        rules.getRule(GameRules.RULE_SPAWN_CHUNK_RADIUS).set(0, null);
-        rules.getRule(GameRules.RULE_DAYLIGHT).set(false, null);
         LevelSettings settings = new LevelSettings("QuickPick smoke", GameType.CREATIVE,
-                false, Difficulty.PEACEFUL, false, rules, WorldDataConfiguration.DEFAULT);
+                new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), false, WorldDataConfiguration.DEFAULT);
         LOG.info("[QP-SMOKE] Creating isolated flat world in {}", root);
         new WorldOpenFlows(mc, storage).createFreshLevel(LEVEL, settings, new WorldOptions(2026L, false, false),
-                access -> access.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT)
+                access -> access.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT)
                         .value().createWorldDimensions(), new TitleScreen());
     }
 
@@ -161,25 +163,49 @@ public final class Smoke {
 
     private static void runStep(Minecraft mc) throws IOException {
         if (Boolean.getBoolean("qp.colors") && step > 0) {
-            checkModColors(mc, (QuickPickScreen) mc.screen);
+            checkModColors(mc, (QuickPickScreen) mc.gui.screen());
             return;
         }
         if (step == 0 || step == 14 || step == 23 || step == 32 || step == 44) {
-            mc.getToasts().clear();
+            mc.gui.toastManager().clear();
             // Exercise the same screen replacement as opening the inventory in game.
-            mc.setScreen(new InventoryScreen(mc.player));
-            if (!(mc.screen instanceof QuickPickScreen screen))
-                throw new IllegalStateException("Inventory was not replaced: " + mc.screen);
+            mc.gui.setScreen(new InventoryScreen(mc.player));
+            if (!(mc.gui.screen() instanceof QuickPickScreen screen))
+                throw new IllegalStateException("Inventory was not replaced: " + mc.gui.screen());
             scale(mc, screen, 2);
+            if (step == 0) click(screen, screen.nav("all_items"));
             return;
         }
-        if (!(mc.screen instanceof QuickPickScreen screen))
-            throw new IllegalStateException("Lost creative screen: " + mc.screen);
+        if (!(mc.gui.screen() instanceof QuickPickScreen screen))
+            throw new IllegalStateException("Lost creative screen: " + mc.gui.screen());
 
         switch (step) {
-            case 1 -> click(screen, screen.nav("minecraft:building_blocks"));
+            case 1 -> {
+                capture(mc, "00-all-items");
+                click(screen, screen.nav("minecraft:building_blocks"));
+            }
             case 2 -> {
                 capture(mc, "01-building");
+                boolean jei = FabricLoader.getInstance().isModLoaded("jei");
+                if (Boolean.getBoolean("qp.jei")) check(jei, "JEI loaded in the JEI profile");
+                expandedGridWidth = jei ? 288 : 450;
+                foldedGridWidth = jei ? 363 : 549;
+                check(new Library().settings.recipeSidebar == RecipeSidebar.AUTO
+                                && screen.gridColumns() == expandedGridWidth / 18,
+                        "Automatic sidebar matches installed mods before opening settings");
+                if (jei) {
+                    int right = screen.getGuiLeft() + screen.getXSize();
+                    check(screen.width - right >= 112 && screen.getGuiLeft() >= 112,
+                            "JEI item and bookmark columns fit on first open");
+                    screen.mouseMoved(right + 12, screen.height / 2);
+                    check(screen.getSlotUnderMouse() == null
+                                    && !screen.mouseScrolled(right + 12, screen.height / 2, 0, -1)
+                                    && screen.firstVisibleIndex() == 0,
+                            "JEI area has no QuickPick slot or wheel handler");
+                    check(!ScreenMouseEvents.allowMouseScroll(screen).invoker()
+                                    .allowMouseScroll(screen, screen.width - 16, 64, 0, -1),
+                            "JEI handles scrolling in its item grid");
+                }
                 check(new Library().settings.sort == Sort.VANILLA && hover(screen, 0).is(Items.OAK_LOG),
                         "Initial sort uses the vanilla building tab order");
                 click(screen, screen.cell(0));
@@ -190,14 +216,18 @@ public final class Smoke {
                         "Mouse placed the item in slot 1");
             }
             case 3 -> {
+                if (Boolean.getBoolean("qp.jei")) {
+                    capture(mc, "01-jei-page");
+                    check(screen.firstVisibleIndex() == 0, "JEI paging leaves the QuickPick grid in place");
+                }
                 // At 1280x720 and GUI scale 2 this lies beyond the vanilla 45-item viewport.
                 int[] point = screen.cell(screen.width >= 600 && screen.height >= 320 ? 46 : 1);
                 screen.mouseMoved(point[0], point[1]);
                 var hovered = screen.getSlotUnderMouse();
                 second = hovered == null ? ItemStack.EMPTY : hovered.getItem().copy();
-                int key = mc.options.keyHotbarSlots[1].getKey().getValue();
-                screen.keyPressed(key, 0, 0);
-                screen.keyReleased(key, 0, 0);
+                int key = mc.options.keyHotbarSlots[1].getDefaultKey().getValue();
+                screen.keyPressed(new KeyEvent(key, 0, 0));
+                screen.keyReleased(new KeyEvent(key, 0, 0));
                 check(!second.isEmpty() && ItemStack.isSameItemSameComponents(second, slot(mc, 1))
                                 && slot(mc, 1).getCount() == second.getMaxStackSize(),
                         "Shortcut placed a full stack in slot 2");
@@ -236,18 +266,18 @@ public final class Smoke {
                 int free=8;
                 while (free>=0 && !mc.getHotbarManager().get(free).isEmpty()) free--;
                 if (free>=0) {
-                    int key=mc.options.keyHotbarSlots[free].getKey().getValue();
-                    int save=mc.options.keySaveHotbarActivator.getKey().getValue();
-                    int load=mc.options.keyLoadHotbarActivator.getKey().getValue();
-                    screen.keyPressed(save,0,0);
+                    int key=mc.options.keyHotbarSlots[free].getDefaultKey().getValue();
+                    int save=mc.options.keySaveHotbarActivator.getDefaultKey().getValue();
+                    int load=mc.options.keyLoadHotbarActivator.getDefaultKey().getValue();
+                    screen.keyPressed(new KeyEvent(save, 0, 0));
                     press(screen,key);
-                    screen.keyReleased(save,0,0);
+                    screen.keyReleased(new KeyEvent(save, 0, 0));
                     check(ItemStack.matches(screen.getMenu().items.get(9*free),first),"Save preset shortcut");
                     click(screen,screen.hotbar(0));
                     click(screen,screen.hotbar(8));
-                    screen.keyPressed(load,0,0);
+                    screen.keyPressed(new KeyEvent(load, 0, 0));
                     press(screen,key);
-                    screen.keyReleased(load,0,0);
+                    screen.keyReleased(new KeyEvent(load, 0, 0));
                     check(ItemStack.matches(slot(mc,0),first) && slot(mc,8).isEmpty(),"Load preset shortcut");
                 }
                 click(screen, screen.nav("inventory"));
@@ -278,6 +308,9 @@ public final class Smoke {
             }
             case 11 -> {
                 capture(mc, "07-compact");
+                if (FabricLoader.getInstance().isModLoaded("jei"))
+                    check(screen.getGuiLeft() >= 54 && screen.width - screen.getGuiLeft() - screen.getXSize() >= 66,
+                            "JEI item list and bookmark buttons fit at maximum GUI scale");
                 scale(mc, screen, 1);
             }
             case 12 -> capture(mc, "08-wide");
@@ -291,28 +324,33 @@ public final class Smoke {
             }
             case 16 -> {
                 capture(mc,"10-settings");
-                click(screen,new int[]{screen.width/2+94,screen.height/2+13});
-                press(screen,256);
-                check(screen.getXSize()<originalWidth && new Library().settings.reserveSpace,"Recipe sidebar space persisted");
+                click(screen,new int[]{screen.width/2+55,screen.height/2+13});
+                press(screen, KEY_ESCAPE);
+                check(screen.gridColumns() == 25 && new Library().settings.recipeSidebar == RecipeSidebar.QUICK_PICK,
+                        "Explicit opt-out restores full grid");
+                click(screen,screen.nav("settings"));
+                click(screen,new int[]{screen.width/2+110,screen.height/2+13});
+                press(screen, KEY_ESCAPE);
+                check(screen.gridColumns() == 16 && new Library().settings.recipeSidebar == RecipeSidebar.RESERVE,"Recipe sidebar space persisted");
             }
             case 17 -> {
                 capture(mc,"11-reserved");
                 click(screen,screen.nav("settings"));
                 click(screen,new int[]{screen.width/2-90,screen.height/2+94});
                 click(screen,new int[]{screen.width/2+110,screen.height/2-77});
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 check(screen.getXSize()<originalWidth && new Library().settings.size.name().equals("SMALL"),"Manual small layout");
                 click(screen,screen.nav("settings"));
                 click(screen,new int[]{screen.width/2+50,screen.height/2-77});
-                press(screen,256);
-                check(screen.getXSize()<originalWidth && new Library().settings.size.name().equals("MEDIUM"),"Manual medium layout");
+                press(screen, KEY_ESCAPE);
+                check(screen.getXSize()<=originalWidth && screen.gridRows()==12 && new Library().settings.size.name().equals("MEDIUM"),"Manual medium layout");
                 click(screen,screen.nav("settings"));
                 click(screen,new int[]{screen.width/2-90,screen.height/2+94});
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 check(screen.getXSize()==originalWidth,"Reset dimensions");
                 click(screen,screen.nav("create"));
-                for(char c : "庭院建材".toCharArray()) screen.charTyped(c,0);
-                press(screen,257);
+                for(char c : "庭院建材".toCharArray()) screen.charTyped(new CharacterEvent(c));
+                press(screen, KEY_RETURN);
                 uid=new Library().categories().getLast().id();
                 click(screen,screen.nav("minecraft:building_blocks"));
                 click(screen,screen.cell(0));
@@ -320,12 +358,12 @@ public final class Smoke {
                 click(screen,screen.cell(2));
                 screen.queryBox().setValue("钻石gao");
                 openSlider(screen,18,23);
-                press(screen,256);
-                check("钻石gao".equals(screen.queryBox().getValue()) && screen.gridColumns()==450/23,
+                press(screen, KEY_ESCAPE);
+                check("钻石gao".equals(screen.queryBox().getValue()) && screen.gridColumns()==expandedGridWidth/23,
                         "Zoom preserves a mixed Chinese search while editing");
                 screen.queryBox().setValue("");
                 openSlider(screen,23,18);
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 action(screen,1);
                 check(category().itemId(0).equals("minecraft:oak_log") && category().items().size()==3,
                     "Manually added three items to a shared category");
@@ -351,23 +389,26 @@ public final class Smoke {
                         "Items and custom icon restored from disk");
                 capture(mc,"12-custom");
                 int[] custom=screen.nav(uid);
-                screen.mouseClicked(custom[0],custom[1],1);
-                screen.mouseReleased(custom[0],custom[1],1);
+                screen.mouseClicked(mouse(custom, MOUSE_BUTTON_RIGHT), false);
+                screen.mouseReleased(mouse(custom, MOUSE_BUTTON_RIGHT));
                 drag(screen,screen.cell(0),screen.cell(2));
                 check(category().itemId(2).equals(group.itemId(0)),"Drag reordered custom grid");
                 click(screen,screen.cell(3));
                 action(screen,2);
                 check(category().items().size()==3,"Removed selection");
                 action(screen,4);
-                for(char c : "新分类".toCharArray()) screen.charTyped(c,0);
-                press(screen,257);
+                for(char c : "新分类".toCharArray()) screen.charTyped(new CharacterEvent(c));
+                press(screen, KEY_RETURN);
                 check(category().name().equals("新分类"),"Renamed category");
                 action(screen,5);
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 check(category().id().equals(uid),"Cancelled category deletion");
                 action(screen,5);
-                press(screen,257);
+                press(screen, KEY_RETURN);
                 check(new Library().categories().stream().noneMatch(c -> c.id().equals(uid)),"Confirmed category deletion");
+                var byTexture = catalog.ordered(List.of(Items.DIAMOND.getDefaultInstance(),
+                        Items.APPLE.getDefaultInstance()), Sort.COLOR);
+                check(byTexture.getFirst().is(Items.APPLE), "Texture sorting places red apple before cyan diamond");
                 var potions=catalog.available().stream().filter(s->s.is(Items.POTION)).limit(2).toList();
                 var variants=new Library();
                 int temp=variants.create("QuickPick test",ItemStack.EMPTY);
@@ -389,7 +430,7 @@ public final class Smoke {
                 check(screen.getSlotUnderMouse()==null,"Scoped search excludes the diamond pickaxe");
                 click(screen,scope);
                 screen.queryBox().setValue("");
-                screen.resize(mc,320,240);
+                screen.resize(320,240);
                 drag(screen,screen.cell(0),screen.hotbar(8));
                 check(ItemStack.matches(first,slot(mc,8)), "320x240 compact layout slot 9");
                 scale(mc,screen,2);
@@ -401,7 +442,7 @@ public final class Smoke {
                 screen.mouseMoved(p[0],p[1]);
                 scrolled=screen.getSlotUnderMouse().getItem().copy();
                 screen.queryBox().setValue("zsgao");
-                press(screen,257);
+                press(screen, KEY_RETURN);
             }
             case 20 -> {
                 int[] p=screen.cell(0);
@@ -448,25 +489,38 @@ public final class Smoke {
                 wheel(screen, screen.cell(0), 10000);
                 wheel(screen, screen.nav("minecraft:building_blocks"), 10000);
                 int[] sidebar = screen.nav("minecraft:building_blocks");
+                int trackX = screen.hotbar(0)[0]-9-8; // Inside the track for both grid insets.
+                int trackY = screen.getGuiTop()+46;
+                int[] start = {trackX,trackY+2};
+                drag(screen,start,new int[]{trackX+50,screen.height});
+                int bottom = screen.sidebarOffset();
+                check(bottom>0 && screen.firstVisibleIndex()==0,"Drag sidebar to end without moving grid");
+                int lastY = trackY + (screen.getYSize()-74)/20*20-2;
+                drag(screen,new int[]{trackX,lastY},new int[]{trackX,0});
+                check(screen.sidebarOffset()==0,"Drag sidebar to top");
+                click(screen,new int[]{trackX,lastY});
+                check(screen.sidebarOffset()==bottom,"Sidebar track jumps to end");
+                click(screen,start);
+                check(screen.sidebarOffset()==0,"Sidebar track jumps to start");
                 move(screen, sidebar);
-                press(screen, GLFW_KEY_S);
+                press(screen, KEY_S);
                 check(screen.sidebarOffset() == 1 && screen.firstVisibleIndex() == 0, "S moves only the sidebar");
                 move(screen, sidebar);
-                press(screen, GLFW_KEY_W);
+                press(screen, KEY_W);
                 check(screen.sidebarOffset() == 0 && screen.firstVisibleIndex() == 0, "W restores the sidebar");
                 int[] grid = screen.cell(0);
                 move(screen, grid);
-                press(screen, GLFW_KEY_S);
+                press(screen, KEY_S);
                 check(screen.firstVisibleIndex() == screen.gridColumns() && screen.sidebarOffset() == 0,
                         "S moves exactly one grid row");
                 move(screen, grid);
-                press(screen, GLFW_KEY_W);
+                press(screen, KEY_W);
                 check(screen.firstVisibleIndex() == 0 && screen.sidebarOffset() == 0, "W restores the grid");
                 move(screen, grid);
-                screen.keyPressed(GLFW_KEY_S, 0, 0);
+                screen.keyPressed(new KeyEvent(KEY_S, 0, 0));
             }
             case 26 -> {
-                screen.keyReleased(GLFW_KEY_S, 0, 0);
+                screen.keyReleased(new KeyEvent(KEY_S, 0, 0));
                 heldOffset = screen.firstVisibleIndex();
                 check(heldOffset > screen.gridColumns() && screen.sidebarOffset() == 0,
                         "Held S auto-repeated without OS repeat events");
@@ -476,10 +530,10 @@ public final class Smoke {
                 wheel(screen, screen.cell(0), -10000);
                 heldOffset = screen.firstVisibleIndex();
                 move(screen, screen.cell(0));
-                screen.keyPressed(GLFW_KEY_W, 0, 0);
+                screen.keyPressed(new KeyEvent(KEY_W, 0, 0));
             }
             case 28 -> {
-                screen.keyReleased(GLFW_KEY_W, 0, 0);
+                screen.keyReleased(new KeyEvent(KEY_W, 0, 0));
                 check(screen.firstVisibleIndex() < heldOffset - screen.gridColumns(), "Held W auto-repeated upwards");
                 heldOffset = screen.firstVisibleIndex();
             }
@@ -490,6 +544,16 @@ public final class Smoke {
                 checkTextFocus(screen);
                 var catalog = new Catalog();
                 catalog.refresh();
+                int[] all = screen.nav("all_items");
+                check(all[1]==screen.nav("sources")[1]+20 && all[1]+20==screen.nav("minecraft")[1],
+                        "All items between mod filter and Minecraft");
+                click(screen,all);
+                check(ItemStack.matches(hover(screen,0),catalog.available().getFirst()),"All items starts with first available stack");
+                wheel(screen,screen.cell(0),-10000);
+                int endIndex=catalog.available().size()-1;
+                check(ItemStack.matches(hover(screen,endIndex-screen.firstVisibleIndex()),catalog.available().getLast()),
+                        "All items includes last available stack");
+                wheel(screen,screen.cell(0),10000);
                 // Source view includes enough items to scroll even with 12px cells at 640x480.
                 sourceItems = catalog.sources().stream().filter(group -> group.id().equals("minecraft"))
                         .findFirst().orElseThrow().items();
@@ -503,31 +567,31 @@ public final class Smoke {
                 ItemStack top=hover(screen,0);
                 click(screen,screen.nav("settings"));
                 move(screen,screen.cell(0));
-                press(screen,GLFW_KEY_S);
+                press(screen,KEY_S);
                 check(screen.firstVisibleIndex()==queryAnchor,"Settings block S scrolling");
                 int sliderX=(screen.width-292)/2+131;
                 int sliderY=(screen.height-224)/2+53;
                 click(screen,new int[]{sliderX+9*(15-12),sliderY});
-                check(screen.gridColumns()==30 && screen.gridRows()==(screen.getYSize()-68)/15,
+                check(screen.gridColumns()==expandedGridWidth/15 && screen.gridRows()==(screen.getYSize()-68)/15,
                         "Slider click updates capacity while the dialog is open");
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 int delta=queryAnchor-screen.firstVisibleIndex();
                 check(delta>=0 && delta<screen.gridColumns() && ItemStack.matches(top,hover(screen,delta)),
                         "Zoom retains top search item");
                 openSlider(screen,15,18);
-                press(screen,256);
+                press(screen, KEY_ESCAPE);
                 check(screen.firstVisibleIndex()==queryAnchor && screen.queryBox().getValue().equals("@minecraft"),
                         "Restoring zoom keeps the original search anchor");
                 screen.queryBox().setValue("");
                 wheel(screen, screen.cell(0), -4);
                 anchor = screen.firstVisibleIndex();
-                check(anchor > 0 && screen.gridColumns() == 450 / 18, "Expanded grid has a scroll anchor");
+                check(anchor > 0 && screen.gridColumns() == expandedGridWidth / 18, "Expanded grid has a scroll anchor");
                 click(screen, screen.foldButton());
             }
             case 31 -> {
                 // Tick driver waits for the 175ms animation and two fresh frames between steps.
                 capture(mc, "14-folded");
-                check(screen.getXSize() == originalWidth && screen.gridColumns() == 549 / 18
+                check(screen.getXSize() == originalWidth && screen.gridColumns() == foldedGridWidth / 18
                         && new Library().settings.sidebarCollapsed, "Folding adds columns without moving the panel");
                 int relative = anchor - screen.firstVisibleIndex();
                 check(relative >= 0 && relative < screen.gridColumns()
@@ -536,12 +600,12 @@ public final class Smoke {
                 screen.onClose();
             }
             case 33 -> {
-                check(screen.gridColumns() == 549 / 18 && screen.foldButton() != null,
+                check(screen.gridColumns() == foldedGridWidth / 18 && screen.foldButton() != null,
                         "Manual collapse survives closing and reopening the screen");
                 click(screen, screen.nav("groups"));
                 click(screen, screen.nav("create"));
-                for (char c : "折叠拖放".toCharArray()) screen.charTyped(c, 0);
-                press(screen, 257);
+                for (char c : "折叠拖放".toCharArray()) screen.charTyped(new CharacterEvent(c));
+                press(screen, KEY_RETURN);
                 uid = new Library().categories().getLast().id();
                 action(screen, 0);
                 click(screen, screen.nav("minecraft:building_blocks"));
@@ -553,23 +617,23 @@ public final class Smoke {
                                 && screen.getMenu().getCarried().isEmpty(),
                         "Dropped a grid item on a collapsed category icon");
                 int[] target = screen.nav(uid);
-                screen.mouseClicked(target[0], target[1], 1);
-                screen.mouseReleased(target[0], target[1], 1);
+                screen.mouseClicked(mouse(target, MOUSE_BUTTON_RIGHT), false);
+                screen.mouseReleased(mouse(target, MOUSE_BUTTON_RIGHT));
                 action(screen, 5);
-                press(screen, 257);
+                press(screen, KEY_RETURN);
                 click(screen, screen.nav("sources"));
                 click(screen, screen.nav("source/minecraft"));
                 click(screen, screen.foldButton());
             }
             case 35 -> {
-                check(!new Library().settings.sidebarCollapsed && screen.gridColumns() == 450 / 18,
+                check(!new Library().settings.sidebarCollapsed && screen.gridColumns() == expandedGridWidth / 18,
                         "Expanded sidebar preference persisted");
                 exerciseGrid(mc, screen, 18);
                 openSlider(screen, 18, 12);
             }
             case 36 -> {
                 capture(mc, "15-slider-min");
-                press(screen, 256);
+                press(screen, KEY_ESCAPE);
             }
             case 37 -> {
                 capture(mc, "16-grid-12");
@@ -578,7 +642,7 @@ public final class Smoke {
             }
             case 38 -> {
                 capture(mc, "17-slider-max");
-                press(screen, 256);
+                press(screen, KEY_ESCAPE);
             }
             case 39 -> {
                 capture(mc, "18-grid-28");
@@ -587,33 +651,33 @@ public final class Smoke {
                 check(screen.gridColumns()==9 && screen.cell(1)[0]-screen.cell(0)[0]==18 &&
                         screen.cell(9)[1]-screen.cell(0)[1]==18,"Presets keep nine columns at 28px zoom");
                 click(screen,screen.nav("source/minecraft"));
-                screen.resize(mc, 320, 240);
+                screen.resize(320, 240);
                 check(screen.foldButton() == null && !new Library().settings.sidebarCollapsed
                                 && screen.hotbar(8)[0] < 320 && screen.gridRows() > 0,
                         "Narrow screen forces icons without overwriting the preference");
                 scale(mc, screen, 2);
-                check(screen.foldButton() != null && screen.gridColumns() == 450 / 28,
+                check(screen.foldButton() != null && screen.gridColumns() == expandedGridWidth / 28,
                         "Widening restores the expanded sidebar");
                 openSlider(screen, 28, 18);
             }
             case 40 -> {
                 capture(mc, "19-slider-default");
-                press(screen, 256);
+                press(screen, KEY_ESCAPE);
             }
             case 41 -> {
-                check(new Library().settings.slotSize == 18 && screen.gridColumns() == 450 / 18,
+                check(new Library().settings.slotSize == 18 && screen.gridColumns() == expandedGridWidth / 18,
                         "Slider drag restored default pitch");
                 check("默认".equals(I18n.get("quickpick.sort.vanilla")) && new Library().settings.sort == Sort.VANILLA,
                         "Chinese default sort label and preference");
                 click(screen, screen.sortButton());
                 move(screen, screen.cell(0));
-                press(screen, GLFW_KEY_S);
+                press(screen, KEY_S);
                 wheel(screen, screen.cell(0), -3);
-                press(screen, mc.options.keyHotbarSlots[4].getKey().getValue());
+                press(screen, mc.options.keyHotbarSlots[4].getDefaultKey().getValue());
                 check(screen.firstVisibleIndex() == 0 && slot(mc, 4).isEmpty()
                         && screen.sortOption(Sort.NAME) != null, "Open sort menu blocks scrolling and shortcuts");
-                press(screen, 256);
-                check(mc.screen == screen && screen.sortOption(Sort.NAME) == null, "Esc closes only the sort menu");
+                press(screen, KEY_ESCAPE);
+                check(mc.gui.screen() == screen && screen.sortOption(Sort.NAME) == null, "Esc closes only the sort menu");
                 click(screen, screen.sortButton());
                 click(screen, screen.cell(0));
                 check(screen.sortOption(Sort.NAME) == null && screen.getMenu().getCarried().isEmpty(),
@@ -623,51 +687,56 @@ public final class Smoke {
                 wheel(screen,screen.cell(0),-3);
                 int colorOffset = screen.firstVisibleIndex();
                 click(screen, screen.sortButton());
-                press(screen, org.lwjgl.glfw.GLFW.GLFW_KEY_UP);
-                press(screen, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                press(screen, KEY_UP);
+                press(screen, KEY_RETURN);
                 check(ItemStack.matches(hover(screen, 0), sourceItems.getFirst()), "Mod-source order restored");
                 click(screen, screen.sortButton());
-                press(screen, org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN);
-                press(screen, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                press(screen, KEY_DOWN);
+                press(screen, KEY_RETURN);
                 check(colorOffset > 0 && screen.firstVisibleIndex() == colorOffset && new Library().settings.sort == Sort.COLOR,
                         "Keyboard sort selection restores per-order scrolling");
                 sort(screen, Sort.VANILLA);
                 click(screen, screen.nav("groups"));
                 click(screen, screen.nav("minecraft:colored_blocks"));
-                vanillaColors = visibleItems(screen);
+                vanillaColors = allItems(screen);
                 click(screen, screen.sortButton());
             }
             case 42 -> {
                 capture(mc, "20-sort-menu");
                 click(screen, screen.sortOption(Sort.COLOR));
-                sortedColors = visibleItems(screen);
+                sortedColors = allItems(screen);
                 check(sortedColors.size() == vanillaColors.size()
                                 && new HashSet<>(sortedColors).equals(new HashSet<>(vanillaColors)),
                         "Color sorting preserves every colored block");
-                check(separateColors(Items.RED_WOOL, Items.RED_CONCRETE, Items.BLUE_WOOL, Items.BLUE_CONCRETE)
-                                && separateColors(Items.WHITE_WOOL, Items.WHITE_CONCRETE, Items.RED_WOOL, Items.RED_CONCRETE),
+                check(separateColors(Items.WOOL.red(), Items.CONCRETE.red(), Items.WOOL.blue(), Items.CONCRETE.blue())
+                                && separateColors(Items.WOOL.white(), Items.CONCRETE.white(), Items.WOOL.red(), Items.CONCRETE.red()),
                         "Color groups different materials of each dye together");
             }
             case 43 -> {
                 capture(mc, "21-sort-color");
-                drag(screen, screen.cell(sortedColors.indexOf(Items.RED_CONCRETE)), screen.hotbar(4));
-                check(slot(mc, 4).is(Items.RED_CONCRETE) && screen.getMenu().getCarried().isEmpty(),
+                drag(screen, screen.cell(sortedColors.indexOf(Items.CONCRETE.red())), screen.hotbar(4));
+                check(slot(mc, 4).is(Items.CONCRETE.red()) && screen.getMenu().getCarried().isEmpty(),
                         "Dragged the exact sorted item into the hotbar");
                 screen.onClose();
             }
             case 45 -> {
-                check(new Library().settings.sort == Sort.COLOR && visibleItems(screen).equals(sortedColors),
+                check(new Library().settings.sort == Sort.COLOR && allItems(screen).equals(sortedColors),
                         "Reopening restores color preference and grid order");
-                screen.queryBox().setValue("minecraft:_wool");
+                screen.queryBox().setValue("#minecraft:wool");
                 sort(screen, Sort.NAME);
-                var wool = visibleItems(screen);
-                check(screen.queryBox().getValue().equals("minecraft:_wool") && wool.size() == 16
-                                && wool.get(0) == Items.WHITE_WOOL && wool.get(1) == Items.ORANGE_WOOL
-                                && wool.indexOf(Items.BLUE_WOOL) < wool.indexOf(Items.GREEN_WOOL),
+                // Tag search is a substring match. In 26.3 it also finds wool stairs, slabs and carpets.
+                var matches = visibleItems(screen);
+                check(matches.contains(Items.WOOL_STAIRS.red()) && matches.contains(Items.WOOL_SLAB.blue()),
+                        "Tag search includes the new wool stairs and slabs");
+                var wool = matches.stream().filter(item ->
+                        BuiltInRegistries.ITEM.getKey(item).getPath().endsWith("_wool")).toList();
+                check(screen.queryBox().getValue().equals("#minecraft:wool") && wool.size() == 16
+                                && wool.get(0) == Items.WOOL.white() && wool.get(1) == Items.WOOL.orange()
+                                && wool.indexOf(Items.WOOL.blue()) < wool.indexOf(Items.WOOL.green()),
                         "Name sort preserves the search and orders Chinese wool names by pinyin");
                 screen.queryBox().setValue("");
                 sort(screen, Sort.VANILLA);
-                check(visibleItems(screen).equals(vanillaColors), "Vanilla restores the complete original item order");
+                check(allItems(screen).equals(vanillaColors), "Vanilla restores the complete original item order");
                 click(screen, screen.nav("minecraft:building_blocks"));
                 sort(screen, Sort.TYPE);
                 var building = visibleItems(screen);
@@ -695,11 +764,11 @@ public final class Smoke {
                 click(screen, screen.nav("saved"));
                 check(screen.sortButton() == null && screen.gridColumns() == 9, "Sorting excludes saved hotbars");
                 click(screen, screen.nav("inventory"));
-                check(screen.sortButton() == null && slot(mc, 4).is(Items.RED_CONCRETE), "Sorting excludes player inventory");
+                check(screen.sortButton() == null && slot(mc, 4).is(Items.CONCRETE.red()), "Sorting excludes player inventory");
                 click(screen, screen.nav("minecraft:building_blocks"));
                 click(screen, screen.nav("settings"));
                 click(screen, new int[]{screen.width / 2 - 90, screen.height / 2 + 94});
-                press(screen, 256);
+                press(screen, KEY_ESCAPE);
                 check(new Library().settings.sort == Sort.VANILLA && hover(screen, 0).is(Items.OAK_LOG),
                         "Settings reset restores vanilla order immediately");
                 var server=mc.getSingleplayerServer();
@@ -717,6 +786,15 @@ public final class Smoke {
 
     private static void checkModColors(Minecraft mc, QuickPickScreen screen) throws IOException {
         if (step == 1) {
+            capture(mc, "00-all-items-modded");
+            int[] scope = {screen.getGuiLeft()+screen.getXSize()-20,screen.getGuiTop()+10};
+            click(screen,scope);
+            for (String id : COLOR_MODS) {
+                screen.queryBox().setValue("@"+id);
+                check(!hover(screen,0).isEmpty(),"Search by mod in all items: "+id);
+            }
+            screen.queryBox().setValue("");
+            click(screen,scope);
             if (new Library().settings.sort != Sort.VANILLA) sort(screen,Sort.VANILLA);
             click(screen,screen.nav("sources"));
         }
@@ -798,6 +876,22 @@ public final class Smoke {
         }).toList();
     }
 
+    // The 26.3 color tab spans multiple pages when JEI is present. Skip overlapping rows at the end.
+    private static List<Item> allItems(QuickPickScreen screen) {
+        List<Item> items = new ArrayList<>();
+        int[] start = screen.cell(0);
+        wheel(screen, start, 10000);
+        while (true) {
+            int first = screen.firstVisibleIndex();
+            var page = visibleItems(screen);
+            items.addAll(page.subList(items.size() - first, page.size()));
+            wheel(screen, start, -screen.gridRows());
+            if (screen.firstVisibleIndex() == first) break;
+        }
+        wheel(screen, start, 10000);
+        return items;
+    }
+
     private static List<Item> visibleItems(QuickPickScreen screen) {
         List<Item> items = new ArrayList<>();
         for (int i = 0; i < screen.gridColumns() * screen.gridRows(); i++) {
@@ -821,27 +915,27 @@ public final class Smoke {
 
     private static void checkManualOrder(QuickPickScreen screen) {
         click(screen, screen.nav("create"));
-        for (char c : "手动排列".toCharArray()) screen.charTyped(c, 0);
-        press(screen, 257);
+        for (char c : "手动排列".toCharArray()) screen.charTyped(new CharacterEvent(c));
+        press(screen, KEY_RETURN);
         uid = new Library().categories().getLast().id();
         action(screen, 0);
         click(screen, screen.nav("minecraft:colored_blocks"));
-        for (Item item : List.of(Items.RED_WOOL, Items.WHITE_WOOL))
+        for (Item item : List.of(Items.WOOL.red(), Items.WOOL.white()))
             drag(screen, screen.cell(vanillaColors.indexOf(item)), screen.nav(uid));
         click(screen, screen.nav(uid));
         sort(screen, Sort.NAME);
-        check(hover(screen, 0).is(Items.WHITE_WOOL) && category().itemId(0).equals("minecraft:red_wool"),
+        check(hover(screen, 0).is(Items.WOOL.white()) && category().itemId(0).equals("minecraft:red_wool"),
                 "Sorting a custom category leaves its stored order untouched");
         int[] target = screen.nav(uid);
-        screen.mouseClicked(target[0], target[1], 1);
-        screen.mouseReleased(target[0], target[1], 1);
+        screen.mouseClicked(mouse(target, MOUSE_BUTTON_RIGHT), false);
+        screen.mouseReleased(mouse(target, MOUSE_BUTTON_RIGHT));
         if (screen.sortButton() != null) click(screen, screen.sortButton());
         check(screen.sortOption(Sort.COLOR) == null, "Manual editing locks the sort menu");
         drag(screen, screen.cell(0), screen.cell(1));
         check(category().itemId(0).equals("minecraft:white_wool") && new Library().settings.sort == Sort.NAME,
                 "Manual drag operates on the original order and retains sort preference");
         action(screen, 5);
-        press(screen, 257);
+        press(screen, KEY_RETURN);
     }
 
     private static void move(QuickPickScreen screen, int[] xy) {
@@ -862,25 +956,36 @@ public final class Smoke {
         var query = screen.queryBox();
         click(screen, new int[]{query.getX() + 2, query.getY() + 2});
         move(screen, screen.cell(0));
-        screen.keyPressed(GLFW_KEY_S, 0, 0);
+        screen.keyPressed(new KeyEvent(KEY_S, 0, 0));
         check(screen.firstVisibleIndex() == 0 && query.isFocused(), "Focused search ignores S scrolling");
-        screen.charTyped('s', 0);
-        screen.keyReleased(GLFW_KEY_S, 0, 0);
+        screen.charTyped(new CharacterEvent('s'));
+        screen.keyReleased(new KeyEvent(KEY_S, 0, 0));
         move(screen, screen.cell(0));
-        screen.keyPressed(GLFW_KEY_W, 0, 0);
-        screen.charTyped('w', 0);
-        screen.keyReleased(GLFW_KEY_W, 0, 0);
+        screen.keyPressed(new KeyEvent(KEY_W, 0, 0));
+        screen.charTyped(new CharacterEvent('w'));
+        screen.keyReleased(new KeyEvent(KEY_W, 0, 0));
         check(query.getValue().equals("sw"), "Search accepts S and W as text");
         query.setValue("");
-        for (char c : "钻石镐".toCharArray()) screen.charTyped(c,0);
+        for (char c : "钻石镐".toCharArray()) screen.charTyped(new CharacterEvent(c));
         check(query.getValue().equals("钻石镐") && hover(screen,0).is(Items.DIAMOND_PICKAXE),
                 "Chinese characters reach the focused search box");
-        query.setValue("");
-        press(screen, 257);
+        var rightClick = mouse(new int[]{query.getX() + 2, query.getY() + 2}, MOUSE_BUTTON_RIGHT);
+        screen.mouseClicked(rightClick, false);
+        screen.mouseReleased(rightClick);
+        check(query.getValue().isEmpty(), "Right-click clears the active search");
+        press(screen, KEY_RETURN);
+        int[] xy = screen.cell(0);
+        var shiftClick = new MouseButtonEvent(xy[0], xy[1], new MouseButtonInfo(MOUSE_BUTTON_LEFT, MOD_SHIFT));
+        screen.mouseClicked(shiftClick, false);
+        screen.mouseReleased(shiftClick);
+        var carried = screen.getMenu().getCarried();
+        check(!carried.isEmpty() && carried.getCount() == carried.getMaxStackSize(), "Shift-click takes a full stack");
+        click(screen, screen.cell(1));
+        check(screen.getMenu().getCarried().isEmpty(), "Clicking a different prototype clears the cursor");
         click(screen, screen.nav("create"));
         move(screen, screen.cell(0));
-        press(screen, GLFW_KEY_S);
-        press(screen, 256);
+        press(screen, KEY_S);
+        press(screen, KEY_ESCAPE);
         check(screen.firstVisibleIndex() == 0, "Name dialog blocks S scrolling");
     }
 
@@ -894,7 +999,7 @@ public final class Smoke {
         String label = pitch + "px ";
         int cols = screen.gridColumns(), rows = screen.gridRows();
         int[] start = screen.cell(0);
-        check(new Library().settings.slotSize == pitch && cols == 450 / pitch
+        check(new Library().settings.slotSize == pitch && cols == expandedGridWidth / pitch
                         && rows == (screen.getYSize() - 68) / pitch
                         && screen.cell(1)[0] - start[0] == pitch && screen.cell(cols)[1] - start[1] == pitch,
                 label + "slider persisted and reflowed rows/columns");
@@ -920,7 +1025,7 @@ public final class Smoke {
         // Replace the previous search result with a different item before every shortcut test.
         screen.queryBox().setValue("minecraft:oak_log");
         hover(screen, 0);
-        int key = mc.options.keyHotbarSlots[7].getKey().getValue();
+        int key = mc.options.keyHotbarSlots[7].getDefaultKey().getValue();
         press(screen, key);
         check(slot(mc, 7).is(Items.OAK_LOG), label + "hotbar shortcut for item ID");
         screen.queryBox().setValue("zuanshigao");
@@ -936,18 +1041,23 @@ public final class Smoke {
     }
 
     private static void action(QuickPickScreen screen,int index) {
-        click(screen,new int[]{screen.getGuiLeft()+screen.getXSize()-11-(6-index)*49+20,screen.hotbar(0)[1]-18});
+        int width = Math.min(49, (screen.getXSize() - 11 - (screen.hotbar(0)[0] - 9 - screen.getGuiLeft())) / 6);
+        click(screen,new int[]{screen.getGuiLeft()+screen.getXSize()-11-(6-index)*width+width/2,screen.hotbar(0)[1]-18});
+    }
+
+    private static MouseButtonEvent mouse(int[] xy, int button) {
+        return new MouseButtonEvent(xy[0], xy[1], new MouseButtonInfo(button, 0));
     }
 
     private static void press(QuickPickScreen screen,int key) {
-        screen.keyPressed(key,0,0);
-        screen.keyReleased(key,0,0);
+        screen.keyPressed(new KeyEvent(key, 0, 0));
+        screen.keyReleased(new KeyEvent(key, 0, 0));
     }
 
     private static void drag(QuickPickScreen screen,int[] from,int[] to) {
-        screen.mouseClicked(from[0],from[1],0);
-        screen.mouseDragged(to[0],to[1],0,to[0]-from[0],to[1]-from[1]);
-        screen.mouseReleased(to[0],to[1],0);
+        screen.mouseClicked(mouse(from, MOUSE_BUTTON_LEFT), false);
+        screen.mouseDragged(mouse(to, MOUSE_BUTTON_LEFT),to[0]-from[0],to[1]-from[1]);
+        screen.mouseReleased(mouse(to, MOUSE_BUTTON_LEFT));
     }
 
     private static ItemStack slot(Minecraft mc, int index) {
@@ -958,8 +1068,8 @@ public final class Smoke {
         if (xy == null || xy[0] < 0 || xy[1] < 0 || xy[0] >= screen.width || xy[1] >= screen.height)
             throw new IllegalStateException("Target not visible at step " + step);
         screen.mouseMoved(xy[0], xy[1]);
-        screen.mouseClicked(xy[0], xy[1], 0);
-        screen.mouseReleased(xy[0], xy[1], 0);
+        screen.mouseClicked(mouse(xy, MOUSE_BUTTON_LEFT), false);
+        screen.mouseReleased(mouse(xy, MOUSE_BUTTON_LEFT));
     }
 
     private static void scale(Minecraft mc, QuickPickScreen screen, int requested) {
@@ -967,15 +1077,19 @@ public final class Smoke {
         var window = mc.getWindow();
         int scale = window.calculateScale(requested, mc.isEnforceUnicode());
         window.setGuiScale(scale);
-        screen.resize(mc, window.getGuiScaledWidth(), window.getGuiScaledHeight());
+        screen.resize(window.getGuiScaledWidth(), window.getGuiScaledHeight());
         LOG.info("[QP-SMOKE] GUI {}x{} at scale {}", screen.width, screen.height, scale);
     }
 
     private static void capture(Minecraft mc, String name) throws IOException {
         Path file = screenshots.resolve(storage.getBaseDir().getFileName() + "-" + name + ".png");
-        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(file);
-        }
+        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image -> {
+            try (image) {
+                image.writeToFile(file);
+            } catch (IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        });
         LOG.info("[QP-SMOKE] Screenshot {}", file);
     }
 
@@ -992,8 +1106,7 @@ public final class Smoke {
         if (mc.level != null && !ownWorld(mc)) return;
         try {
             if (mc.level != null) {
-                mc.level.disconnect();
-                mc.disconnect();
+                mc.disconnectFromWorld(net.minecraft.network.chat.CommonComponents.GUI_DISCONNECT);
             }
             if (storage != null && mc.getSingleplayerServer() == null) {
                 try (var access = storage.validateAndCreateAccess(LEVEL)) {

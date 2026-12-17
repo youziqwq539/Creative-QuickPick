@@ -3,34 +3,43 @@ package dev.creativequickpick;
 import dev.creativequickpick.Layout.Rect;
 import dev.creativequickpick.Navigation.Entry;
 import dev.creativequickpick.data.Library;
-import dev.creativequickpick.data.Settings;
 import dev.creativequickpick.data.Settings.Sort;
+import dev.creativequickpick.data.Settings;
 import dev.creativequickpick.mixin.CreativeAccess;
 import dev.creativequickpick.search.Catalog;
-import net.minecraft.Util;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.util.Util;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.*;
-import net.neoforged.neoforge.client.event.ContainerScreenEvent;
-import net.neoforged.neoforge.common.NeoForge;
 
 import java.util.*;
 
+import static com.mojang.blaze3d.platform.InputConstants.*;
 import static dev.creativequickpick.Layout.*;
-import static org.lwjgl.glfw.GLFW.*;
 
 /** A view onto the vanilla picker. Extra cells never become network inventory slots. */
 public final class QuickPickScreen extends CreativeModeInventoryScreen {
     private static final int WHITE = 0xfff4f6f6, MUTED = 0xffbac1c3, LINE = 0x53646a6c;
+    private static final boolean JEI_LOADED = FabricLoader.getInstance().isModLoaded("jei");
     private final Library library;
     private final Settings settings;
     private final Catalog catalog;
@@ -38,6 +47,8 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     private List<ItemStack> available;
     private Layout layout;
     private Navigation nav;
+    private AbstractWidget pressedTool;
+    private int toolHeight;
     private Entry active;
     private List<ItemStack> items = List.of();
     private EditBox query;
@@ -96,17 +107,61 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
 
     @Override protected void init() {
         super.init();
-        if (!minecraft.gameMode.hasInfiniteItems()) return;
-        // Keep vanilla's hidden search box and CreativeInventoryListener alive, but don't expose
-        // its page buttons as interactive targets behind the new panel.
-        clearWidgets();
+        if (!minecraft.player.hasInfiniteMaterials()) return;
+        // Fabric adds vanilla tab paging buttons. Our sidebar already lists every page.
+        pressedTool = null;
+        toolHeight = 0;
+        for (var child : List.copyOf(children())) {
+            if (child instanceof Button b && b.getWidth()==10 && b.getHeight()==12 && b.getY()==topPos+4
+                    && ((b.getX()==leftPos+171 && b.getMessage().getString().equals("<"))
+                    || (b.getX()==leftPos+181 && b.getMessage().getString().equals(">"))))
+                removeWidget(b);
+        }
         catalog.refresh();
         available = catalog.available();
         library.refresh(available);
         relayout();
+        arrangeTools();
     }
 
-    @Override public void resize(Minecraft mc, int w, int h) { init(mc,w,h); }
+    @Override public void resize(int w, int h) { init(w,h); }
+
+    private boolean tool(AbstractWidget widget) {
+        return widget.visible && (widget instanceof AbstractButton
+                || (!(widget instanceof EditBox) && widget.getWidth()<=40 && widget.getHeight()<=40));
+    }
+
+    // ScreenEvents.AFTER_INIT can add more widgets after init(). Re-evaluate visibility and positions
+    // before both drawing and hit testing, including after changing GUI scale.
+    private void arrangeTools() {
+        int x = 0, y = 0, row = 0;
+        for (AbstractWidget widget : Screens.getWidgets(this)) {
+            if (!tool(widget)) continue;
+            if (x>0 && x+widget.getWidth()>imageWidth) {
+                x = 0;
+                y += row+2;
+                row = 0;
+            }
+            widget.setPosition(leftPos+x, y+2);
+            x += widget.getWidth()+3;
+            row = Math.max(row,widget.getHeight());
+        }
+        int next = row==0 ? 0 : y+row+4;
+        if (next != toolHeight) {
+            toolHeight = next;
+            foldTarget = null;
+            reflow(fitLayout());
+        }
+        if (next>0) {
+            for (AbstractWidget widget : Screens.getWidgets(this))
+                if (tool(widget))
+                    widget.setY(widget.getY()+topPos-next);
+        }
+    }
+
+    private Layout fitLayout() {
+        return Layout.fit(width, height, settings, toolHeight, JEI_LOADED);
+    }
 
     private void relayout() {
         String old = query == null ? "" : query.getValue();
@@ -114,7 +169,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         int oldAnchor = anchorIndex;
         foldTarget = null;
         scrollKeys.reset();
-        layout = Layout.fit(width, height, settings);
+        layout = fitLayout();
         leftPos = layout.left();
         topPos = layout.top();
         imageWidth = layout.panelWidth();
@@ -132,7 +187,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             query.setFocused(focused);
             if (searching()) restoreAnchor(oldAnchor);
         }
-        hotFrom = hotSelected = minecraft.player.getInventory().selected;
+        hotFrom = hotSelected = minecraft.player.getInventory().getSelectedSlot();
         transition = hotTransition = 0;
         if (options != null) options = new SettingsPanel(settings,width,height);
         if (dialog != null) {
@@ -175,7 +230,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     private void toggleSidebar() {
         settings.sidebarCollapsed = !settings.sidebarCollapsed;
         foldFrom = layout.side();
-        foldTarget = Layout.fit(width,height,settings);
+        foldTarget = fitLayout();
         foldStart = Util.getMillis();
         library.saveSettings();
         animateSidebar();
@@ -190,12 +245,12 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
 
     private void previewSettings() {
         foldTarget=null;
-        reflow(Layout.fit(width,height,settings));
+        reflow(fitLayout());
     }
 
     @Override public void containerTick() {
         super.containerTick();
-        if (minecraft.screen != this || !minecraft.gameMode.hasInfiniteItems()) return;
+        if (minecraft.gui.screen() != this || !minecraft.player.hasInfiniteMaterials()) return;
         repeatScroll();
         catalog.refresh();
         if (catalog.available() != available) {
@@ -209,11 +264,12 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     private void cancelDrag() {
         isQuickCrafting = false;
         quickCraftSlots.clear();
-        clearDraggingState();
+        setDragging(false);
         dragStack = ItemStack.EMPTY;
         dragCategory = null;
         dragIndex = hoverIndex = -1;
         delegated = scrolling = false;
+        if (nav != null) nav.release();
         hoveredSlot = null;
     }
 
@@ -224,8 +280,8 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         active = next;
         state.selected = active.id();
         nav.reveal(active);
-        CreativeModeTab tab = inventory() ? BuiltInRegistries.CREATIVE_MODE_TAB.get(CreativeModeTabs.INVENTORY)
-                : saved() ? BuiltInRegistries.CREATIVE_MODE_TAB.get(CreativeModeTabs.HOTBAR)
+        CreativeModeTab tab = inventory() ? BuiltInRegistries.CREATIVE_MODE_TAB.getValue(CreativeModeTabs.INVENTORY)
+                : saved() ? BuiltInRegistries.CREATIVE_MODE_TAB.getValue(CreativeModeTabs.HOTBAR)
                 : CreativeModeTabs.getDefaultTab();
         ((CreativeAccess)(Object)this).quickpick$selectTab(tab);
         query.setFocused(false);
@@ -323,6 +379,11 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     public int[] foldButton() { return layout.canFold() ? layout.foldButton().center() : null; }
     public int[] sortButton() { return active.group() ? layout.sortButton().center() : null; }
     public int[] sortOption(Sort mode) { return sortMenu != null ? layout.sortOption(mode).center() : null; }
+    public Slot getSlotUnderMouse() { return hoveredSlot; }
+    public int getGuiLeft() { return leftPos; }
+    public int getGuiTop() { return topPos; }
+    public int getXSize() { return imageWidth; }
+    public int getYSize() { return imageHeight; }
     public int gridColumns() { return columns(); }
     public int gridRows() { return visibleRows(); }
     public int firstVisibleIndex() { return scroll * columns(); }
@@ -472,7 +533,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     private Rect scopeRect() { return new Rect(layout.end()-layout.scopeWidth(),topPos+5,layout.scopeWidth(),17); }
     private Rect confirmRect() { return new Rect(width/2+2,height/2+17,98,17); }
     private Rect cancelRect() { return new Rect(width/2-100,height/2+17,98,17); }
-    private Rect track() { return new Rect(layout.end()+1,layout.gy(),8,visibleRows()*layout.step(saved())); }
+    private Rect track() { return layout.gridTrack(saved()); }
 
     private void navClick(Entry entry, int button) {
         if (entry == null || entry.heading()) return;
@@ -495,47 +556,62 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
                 choose(entry,true);
             }
             default -> {
-                if (entry.custom() >= 0 && button == 1) startEditing(entry);
-                else if (entry.custom() >= 0 && button == 0) dragCategory = entry;
+                if (entry.custom() >= 0 && button == MOUSE_BUTTON_RIGHT) startEditing(entry);
+                else if (entry.custom() >= 0 && button == MOUSE_BUTTON_LEFT) dragCategory = entry;
                 else choose(entry,true);
             }
         }
     }
 
-    @Override public boolean mouseClicked(double x,double y,int button) {
+    @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double x = event.x(), y = event.y();
+        int button = event.button();
         if (sortMenu != null) {
-            closeSortMenu(button == 0 ? sortMenu.at(layout,x,y) : null);
+            closeSortMenu(button == MOUSE_BUTTON_LEFT ? sortMenu.at(layout,x,y) : null);
             return true;
         }
         if (options != null) {
-            if (options.click(x,y,button)) applySettings();
+            if (options.click(event,doubleClick)) applySettings();
             else previewSettings();
             return true;
         }
         if (dialog != null) {
             if (cancelRect().hit(x,y)) dialog = null;
             else if (confirmRect().hit(x,y)) confirmDialog();
-            else if (!dialog.equals("delete")) name.mouseClicked(x,y,button);
+            else if (!dialog.equals("delete")) name.mouseClicked(event,doubleClick);
             return true;
+        }
+        if (nav.dragging()) return true;
+        arrangeTools();
+        for (AbstractWidget widget : Screens.getWidgets(this)) {
+            if (tool(widget) && widget.isMouseOver(x,y)) {
+                if (menu.getCarried().isEmpty() && !isQuickCrafting && dragStack.isEmpty()) {
+                    query.setFocused(false);
+                    scrollKeys.reset();
+                    pressedTool = widget;
+                    if (!widget.mouseClicked(event,doubleClick)) pressedTool = null;
+                }
+                return true;
+            }
         }
         delegated = false;
         pressX = (int)x;
         pressY = (int)y;
         point(pressX,pressY);
         if (layout.canFold() && layout.foldButton().hit(x,y)) {
-            if (button==0 && dragStack.isEmpty() && dragIndex<0 && !isQuickCrafting) toggleSidebar();
+            if (button == MOUSE_BUTTON_LEFT && dragStack.isEmpty() && dragIndex<0 && !isQuickCrafting) toggleSidebar();
             return true;
         }
         if (active.group() && queryRect().hit(x,y)) {
             scrollKeys.reset();
-            if (button == 1) query.setValue("");
+            if (button == MOUSE_BUTTON_RIGHT) query.setValue("");
             query.setFocused(true);
-            query.mouseClicked(x,y,button);
+            query.mouseClicked(event,doubleClick);
             return true;
         }
         query.setFocused(false);
         if (active.group() && layout.sortButton().hit(x,y)) {
-            if (button == 0 && !ownList() && dragStack.isEmpty() && dragIndex < 0 && !isQuickCrafting) {
+            if (button == MOUSE_BUTTON_LEFT && !ownList() && dragStack.isEmpty() && dragIndex < 0 && !isQuickCrafting) {
                 scrollKeys.reset();
                 cancelDrag();
                 sortMenu = new SortMenu(settings.sort);
@@ -548,14 +624,17 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             return true;
         }
         if (x >= leftPos && x < leftPos+layout.side() && y>=topPos && y<layout.bottom()) {
-            navClick(nav.at(x,y),button);
+            if (button == MOUSE_BUTTON_LEFT && nav.overTrack(x,y)) {
+                scrollKeys.reset();
+                nav.press(y);
+            } else navClick(nav.at(x,y),button);
             return true;
         }
         List<String> controls = actions();
         for (int i=0; i<controls.size(); i++) {
             if (actionRect(i).hit(x,y)) {
                 String id = controls.get(i);
-                action(id.equals("icon") && button==1 ? "resetIcon" : id);
+                action(id.equals("icon") && button == MOUSE_BUTTON_RIGHT ? "resetIcon" : id);
                 return true;
             }
         }
@@ -571,13 +650,13 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         if (hoverIndex >= 0 && items.get(hoverIndex).isEmpty()) return true;
         // A left-drag from the catalogue is a preview until release, so adding to a
         // category never changes the cursor stack or sends an inventory click.
-        if (active.group() && hoverIndex >= 0 && button==0 && menu.getCarried().isEmpty()
+        if (active.group() && hoverIndex >= 0 && button == MOUSE_BUTTON_LEFT && menu.getCarried().isEmpty()
                 && hoveredSlot != null && hoveredSlot.mayPickup(minecraft.player)) {
             dragStack = items.get(hoverIndex);
             return true;
         }
         delegated = true;
-        return super.mouseClicked(x,y,button);
+        return super.mouseClicked(event,doubleClick);
     }
 
     private void dragScroll(double y) {
@@ -587,7 +666,9 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     }
     private int thumbHeight() { return Math.max(12,track().h()*visibleRows()/(limit()+visibleRows())); }
 
-    @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy) {
+    @Override public boolean mouseDragged(MouseButtonEvent event,double dx,double dy) {
+        double x = event.x(), y = event.y();
+        int button = event.button();
         if (options!=null) {
             options.drag(x,y,button);
             previewSettings();
@@ -595,12 +676,22 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         }
         if (dialog!=null || sortMenu!=null) return true;
         point((int)x,(int)y);
+        if (pressedTool != null) {
+            pressedTool.mouseDragged(event,dx,dy);
+            return true;
+        }
+        if (nav.dragging()) {
+            if (button == MOUSE_BUTTON_LEFT) nav.drag(y);
+            return true;
+        }
         if (scrolling) dragScroll(y);
-        if (delegated) return super.mouseDragged(x,y,button,dx,dy);
+        if (delegated) return super.mouseDragged(event,dx,dy);
         return true;
     }
 
-    @Override public boolean mouseReleased(double x,double y,int button) {
+    @Override public boolean mouseReleased(MouseButtonEvent event) {
+        double x = event.x(), y = event.y();
+        int button = event.button();
         if (options!=null) {
             options.release(x,y,button);
             previewSettings();
@@ -608,10 +699,20 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         }
         if (dialog!=null || sortMenu!=null) return true;
         point((int)x,(int)y);
+        if (pressedTool != null) {
+            AbstractWidget tool = pressedTool;
+            pressedTool = null;
+            tool.mouseReleased(event);
+            return true;
+        }
+        if (nav.dragging()) {
+            if (button == MOUSE_BUTTON_LEFT) nav.release();
+            return true;
+        }
         scrolling = false;
         if (delegated) {
             delegated = false;
-            return super.mouseReleased(x,y,button);
+            return super.mouseReleased(event);
         }
         Entry destination = nav.at(x,y);
         if (dragCategory != null) {
@@ -655,9 +756,9 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             } else if (destination == null && menu.getCarried().isEmpty()) {
                 Slot proxy = menu.getSlot(0);
                 proxy.set(stack.copy());
-                super.slotClicked(proxy,0,0,hasShiftDown()?ClickType.QUICK_MOVE:ClickType.PICKUP);
+                super.slotClicked(proxy,0,0,event.hasShiftDown()?ContainerInput.QUICK_MOVE:ContainerInput.PICKUP);
                 if (hoveredSlot!=null && hoveredSlot.index>=45 && !menu.getCarried().isEmpty()) {
-                    super.slotClicked(hoveredSlot,hoveredSlot.index,0,ClickType.PICKUP);
+                    super.slotClicked(hoveredSlot,hoveredSlot.index,0,ContainerInput.PICKUP);
                 }
             }
         }
@@ -672,14 +773,14 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     }
 
     private void scrollBy(int diff,int x,int y) {
-        if (diff==0) return;
+        if (diff==0 || nav.dragging()) return;
         if (x>=leftPos && x<leftPos+layout.side() && y>=topPos && y<layout.bottom()) nav.scroll(diff);
         else if (!inventory()) setScroll(scroll+diff);
         point(x,y);
     }
 
     private static int direction(int key) {
-        return key==GLFW_KEY_W ? -1 : key==GLFW_KEY_S ? 1 : 0;
+        return key==KEY_W ? -1 : key==KEY_S ? 1 : 0;
     }
 
     private void repeatScroll() {
@@ -693,58 +794,60 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
     }
 
     @Override public void removed() {
+        pressedTool = null;
         scrollKeys.reset();
         super.removed();
     }
 
-    @Override public boolean keyPressed(int key,int scan,int mods) {
+    @Override public boolean keyPressed(KeyEvent event) {
+        int key = event.key(), mods = event.modifiers();
         suppressChar = false;
         if (sortMenu != null) {
-            if (key == GLFW_KEY_ESCAPE || minecraft.options.keyInventory.matches(key,scan)) closeSortMenu(null);
-            else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) closeSortMenu(sortMenu.focused());
-            else if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) sortMenu.step(key == GLFW_KEY_UP ? -1 : 1);
+            if (key == KEY_ESCAPE || minecraft.options.keyInventory.matches(event)) closeSortMenu(null);
+            else if (key == KEY_RETURN || key == KEY_NUMPADENTER) closeSortMenu(sortMenu.focused());
+            else if (key == KEY_UP || key == KEY_DOWN) sortMenu.step(key == KEY_UP ? -1 : 1);
             return true;
         }
         if (options != null) {
-            if (options.key(key,scan,mods)) applySettings();
+            if (options.key(event)) applySettings();
             return true;
         }
         if (dialog!=null) {
-            if (key==GLFW_KEY_ESCAPE) dialog = null;
-            else if (key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER) confirmDialog();
-            else if (!dialog.equals("delete")) name.keyPressed(key,scan,mods);
+            if (key==KEY_ESCAPE) dialog = null;
+            else if (key==KEY_RETURN || key==KEY_NUMPADENTER) confirmDialog();
+            else if (!dialog.equals("delete")) name.keyPressed(event);
             return true;
         }
         if (query.isFocused()) {
-            if (key==GLFW_KEY_ESCAPE) {
+            if (key==KEY_ESCAPE) {
                 if (searching()) query.setValue("");
                 else query.setFocused(false);
-            } else if (key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER) query.setFocused(false);
-            else query.keyPressed(key,scan,mods);
+            } else if (key==KEY_RETURN || key==KEY_NUMPADENTER) query.setFocused(false);
+            else query.keyPressed(event);
             return true;
         }
-        if (minecraft.options.keyChat.matches(key,scan) || (key == GLFW_KEY_F && hasControlDown())) {
+        if (minecraft.options.keyChat.matches(event) || (key == KEY_F && event.hasControlDown())) {
             if (!active.group()) choose(nav.defaultEntry(),false);
             scrollKeys.reset();
             query.setFocused(true);
             suppressChar = true;
             return true;
         }
-        if (editing() && key==GLFW_KEY_ESCAPE) { action("done"); return true; }
-        if (direction(key)!=0 && (mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER))==0) {
+        if (editing() && key==KEY_ESCAPE) { action("done"); return true; }
+        if (direction(key)!=0 && (mods & (MOD_CONTROL | MOD_ALT | MOD_SUPER))==0) {
             scrollBy(scrollKeys.press(direction(key),Util.getMillis()),cursorX,cursorY);
             return true;
         }
-        if (key==GLFW_KEY_PAGE_UP || key==GLFW_KEY_PAGE_DOWN) {
-            setScroll(scroll + (key==GLFW_KEY_PAGE_UP ? -1 : 1)*visibleRows());
+        if (key==KEY_PAGEUP || key==KEY_PAGEDOWN) {
+            setScroll(scroll + (key==KEY_PAGEUP ? -1 : 1)*visibleRows());
             point(cursorX,cursorY);
             return true;
         }
         if (!editing() && dragStack.isEmpty()) {
-            if (minecraft.options.keyLoadHotbarActivator.matches(key,scan)) loadHeld = true;
-            if (minecraft.options.keySaveHotbarActivator.matches(key,scan)) saveHeld = true;
+            if (minecraft.options.keyLoadHotbarActivator.matches(event)) loadHeld = true;
+            if (minecraft.options.keySaveHotbarActivator.matches(event)) saveHeld = true;
             for (int i=0;i<9;i++) {
-                if (!minecraft.options.keyHotbarSlots[i].matches(key,scan)) continue;
+                if (!minecraft.options.keyHotbarSlots[i].matches(event)) continue;
                 boolean load = loadHeld || minecraft.options.keyLoadHotbarActivator.isDown();
                 boolean save = saveHeld || minecraft.options.keySaveHotbarActivator.isDown();
                 if (load || save) {
@@ -754,23 +857,35 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
                 }
             }
         }
-        if (editing() && key!=GLFW_KEY_ESCAPE && !minecraft.options.keyInventory.matches(key,scan)) return true;
-        return super.keyPressed(key,scan,mods);
+        if (editing() && key!=KEY_ESCAPE && !minecraft.options.keyInventory.matches(event)) return true;
+        return super.keyPressed(event);
     }
 
-    @Override public boolean charTyped(char c,int mods) {
+    @Override public boolean isInputCaptured() {
+        return dialog != null || options != null || sortMenu != null
+                || (query != null && query.isFocused()) || super.isInputCaptured();
+    }
+
+    @Override public boolean preeditUpdated(PreeditEvent event) {
+        if (sortMenu != null || options != null) return false;
+        if (dialog != null) return !dialog.equals("delete") && name.preeditUpdated(event);
+        return query.isFocused() && query.preeditUpdated(event);
+    }
+
+    @Override public boolean charTyped(CharacterEvent event) {
         if (sortMenu!=null) return true;
-        if (options!=null) { options.type(c,mods); return true; }
-        if (dialog!=null) { if (!dialog.equals("delete")) name.charTyped(c,mods); return true; }
-        return !suppressChar && query.isFocused() && query.charTyped(c,mods);
+        if (options!=null) { options.type(event); return true; }
+        if (dialog!=null) { if (!dialog.equals("delete")) name.charTyped(event); return true; }
+        return !suppressChar && query.isFocused() && query.charTyped(event);
     }
 
-    @Override public boolean keyReleased(int key,int scan,int mods) {
+    @Override public boolean keyReleased(KeyEvent event) {
+        int key = event.key();
         suppressChar = false;
         scrollKeys.release(direction(key));
-        if (minecraft.options.keyLoadHotbarActivator.matches(key,scan)) loadHeld=false;
-        if (minecraft.options.keySaveHotbarActivator.matches(key,scan)) saveHeld=false;
-        return super.keyReleased(key,scan,mods);
+        if (minecraft.options.keyLoadHotbarActivator.matches(event)) loadHeld=false;
+        if (minecraft.options.keySaveHotbarActivator.matches(event)) saveHeld=false;
+        return super.keyReleased(event);
     }
 
     private String fit(String text,int w) {
@@ -778,32 +893,32 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         return font.plainSubstrByWidth(text,Math.max(0,w-font.width("…")))+"…";
     }
 
-    private void button(GuiGraphics g, Rect rect, String label, boolean hover) {
+    private void button(GuiGraphicsExtractor g, Rect rect, String label, boolean hover) {
         int x=rect.x(),y=rect.y();
         g.fill(x,y,x+rect.w(),y+rect.h(),hover ? 0x594a5b63 : 0x69080d11);
-        g.renderOutline(x,y,rect.w(),rect.h(),hover ? accent() : LINE);
+        g.outline(x,y,rect.w(),rect.h(),hover ? accent() : LINE);
         String shortLabel = fit(label,rect.w()-3);
-        g.drawString(font,shortLabel,x+(rect.w()-font.width(shortLabel))/2,y+(rect.h()-8)/2,WHITE,false);
+        g.text(font,shortLabel,x+(rect.w()-font.width(shortLabel))/2,y+(rect.h()-8)/2,WHITE,false);
         if (hover && !shortLabel.equals(label)) tip = Component.literal(label);
     }
 
-    private void row(GuiGraphics g, Entry entry, int y, int mx, int my) {
+    private void row(GuiGraphicsExtractor g, Entry entry, int y, int mx, int my) {
         int left = leftPos+4, right = leftPos+layout.side()-4;
         if (entry.heading()) {
             int w = font.width(entry.name());
-            g.drawString(font,entry.name(),left+3,y+6,MUTED,false);
+            g.text(font,entry.name(),left+3,y+6,MUTED,false);
             if (left+w+10 < right) g.fill(left+w+8,y+10,right,y+11,LINE);
             return;
         }
-        boolean hover = nav.at(mx,my)==entry;
+        boolean hover = !nav.dragging() && nav.at(mx,my)==entry;
         boolean current = active==entry;
         if (hover || current) g.fill(left,y,right,y+NAV,current ? 0x2bcbc0b6 : 0x1df2ffff);
-        if (entry.id().equals(editId)) g.renderOutline(left,y,right-left,NAV,accent());
+        if (entry.id().equals(editId)) g.outline(left,y,right-left,NAV,accent());
         int iconX=left+3;
-        g.renderItem(entry.icon(),iconX,y+2);
+        g.item(entry.icon(),iconX,y+2);
         if (!layout.compact()) {
             String label = fit(entry.name(),right-left-23);
-            g.drawString(font,label,left+22,y+6,current || hover ? WHITE : 0xffd8dedf,false);
+            g.text(font,label,left+22,y+6,current || hover ? WHITE : 0xffd8dedf,false);
             if (hover && !label.equals(entry.name())) tip = Component.literal(entry.name());
         } else if (hover) tip = Component.literal(entry.name());
         if (hover && entry.custom()>=0) tip=Component.literal(tr("categoryTip",entry.name()));
@@ -813,7 +928,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         }
     }
 
-    private void sidebar(GuiGraphics g,int mx,int my) {
+    private void sidebar(GuiGraphicsExtractor g,int mx,int my) {
         int boundary=leftPos+layout.side();
         g.fill(boundary,topPos+5,boundary+1,layout.bottom()-5,LINE);
         row(g,nav.inventory,nav.y(nav.inventory),mx,my);
@@ -829,20 +944,20 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             g.fill(leftPos+3,marker+2,leftPos+5,marker+NAV-2,accent());
         }
         if (nav.rows.size()>shown) {
-            int h = shown * NAV;
-            int thumb = Math.max(7,h*shown/nav.rows.size());
-            int pos = y+(h-thumb)*state.sidebar/(nav.rows.size()-shown);
-            g.fill(boundary-3,pos,boundary-2,pos+thumb,0x97c8d1d2);
+            Rect bar = nav.track(), thumb = nav.thumb();
+            g.fill(thumb.x(),bar.y(),thumb.x()+thumb.w(),bar.y()+bar.h(),0x38000000);
+            g.fill(thumb.x(),thumb.y(),thumb.x()+thumb.w(),thumb.y()+thumb.h(),
+                    nav.overTrack(mx,my) || nav.dragging() ? accent() : 0xabc8d1d2);
         }
     }
 
-    private void foldControl(GuiGraphics g, int mx, int my) {
+    private void foldControl(GuiGraphicsExtractor g, int mx, int my) {
         Rect r=layout.foldButton();
         boolean hover=r.hit(mx,my);
         int ink=hover ? accent() : WHITE;
         int x=r.x(), y=r.y();
         g.fill(x,y,x+r.w(),y+r.h(),hover ? 0x70455259 : 0x65080d11);
-        g.renderOutline(x,y,r.w(),r.h(),hover ? accent() : LINE);
+        g.outline(x,y,r.w(),r.h(),hover ? accent() : LINE);
         // Draw a small sidebar and chevron so the control does not depend on font glyphs.
         g.fill(x+3,y+4,x+4,y+13,MUTED);
         for (int i=-3;i<=3;i++) {
@@ -852,7 +967,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         if (hover) tip=Component.literal(tr(settings.sidebarCollapsed ? "expand" : "collapse"));
     }
 
-    private void header(GuiGraphics g,int mx,int my,float partial) {
+    private void header(GuiGraphicsExtractor g,int mx,int my,float partial) {
         int x=layout.gx(),y=topPos+10;
         if (layout.canFold()) {
             foldControl(g,mx,my);
@@ -863,8 +978,8 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         String count=active.group() ? "  "+tr("count",items.size()) : "";
         boolean showCount=font.width(title+count)<=space;
         String text=fit(title,space);
-        g.drawString(font,text,x,y,WHITE,false);
-        if (showCount) g.drawString(font,count,x+font.width(text),y,MUTED,false);
+        g.text(font,text,x,y,WHITE,false);
+        if (showCount) g.text(font,count,x+font.width(text),y,MUTED,false);
         else if (mx>=x && mx<x+space && my>=y-4 && my<y+12) tip=Component.literal(title+count);
         if (!active.group()) return;
         Rect sort = layout.sortButton();
@@ -873,22 +988,22 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
                 : tr("sort.hint",SortMenu.label(currentSort())));
         Rect box=queryRect(),scope=scopeRect();
         g.fill(box.x(),box.y(),scope.x(),box.y()+box.h(),0x83070d0f);
-        g.renderOutline(box.x(),box.y(),box.w(),box.h(),query.isFocused()?accent():LINE);
-        query.render(g,mx,my,partial);
+        g.outline(box.x(),box.y(),box.w(),box.h(),query.isFocused()?accent():LINE);
+        query.extractRenderState(g,mx,my,partial);
         String label=tr(global?"all":"local");
         button(g,scope,layout.scopeWidth()<30 ? tr(global?"shortAll":"shortLocal") : label,scope.hit(mx,my));
         if (scope.hit(mx,my)) tip=Component.literal(tr("scopeHint",label));
         if (box.hit(mx,my) && !query.isFocused()) tip=Component.literal(tr("searchHint"));
     }
 
-    private void drawStack(GuiGraphics g,ItemStack stack,int x,int y) {
+    private void drawStack(GuiGraphicsExtractor g,ItemStack stack,int x,int y) {
         if (!stack.isEmpty()) {
-            g.renderItem(stack,x+1,y+1);
-            g.renderItemDecorations(font,stack,x+1,y+1);
+            g.item(stack,x+1,y+1);
+            g.itemDecorations(font,stack,x+1,y+1);
         }
     }
 
-    private void slot(GuiGraphics g, Rect r, ItemStack stack, boolean hover, boolean checked) {
+    private void slot(GuiGraphicsExtractor g, Rect r, ItemStack stack, boolean hover, boolean checked) {
         int x=r.x(), y=r.y(), size=r.w();
         g.fill(x,y,x+size-1,y+size-1,checked ? 0x695c4235 : 0x98080c0f);
         g.fill(x,y+size-1,x+size-1,y+size,0x41697276);
@@ -896,24 +1011,21 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         if (size==STEP) drawStack(g,stack,x,y);
         else if (!stack.isEmpty()) {
             float scale=size/(float)STEP;
-            g.pose().pushPose();
-            g.pose().translate(x,y,0);
-            g.pose().scale(scale,scale,1);
+            g.pose().pushMatrix();
+            g.pose().translate(x,y);
+            g.pose().scale(scale,scale);
             drawStack(g,stack,0,0);
-            g.pose().popPose();
+            g.pose().popMatrix();
         }
         if (checked || hover) {
-            g.pose().pushPose();
-            g.pose().translate(0,0,230);
             int mark=1+Math.round(size*4f/STEP);
             if (checked) g.fill(x+1,y+1,x+mark,y+mark,accent());
-            g.renderOutline(x,y,size,size,hover ? WHITE : accent());
-            g.pose().popPose();
+            g.outline(x,y,size,size,hover ? WHITE : accent());
             if (hover && !stack.isEmpty()) tipStack=stack;
         }
     }
 
-    private void content(GuiGraphics g,int mx,int my) {
+    private void content(GuiGraphicsExtractor g,int mx,int my) {
         boolean presets=saved();
         int x=layout.gridX(presets), y=layout.gy()+lastShift;
         int cols=columns(), rows=visibleRows(), step=layout.step(presets);
@@ -926,16 +1038,16 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             boolean checked=editing() && (placeholder ? ownList() && missing.contains(index) : selected.contains(stack));
             slot(g,r,stack,index==hoverIndex,checked);
             if (placeholder) {
-                g.drawCenteredString(font,"?",r.x()+step/2,r.y()+(step-8)/2,MUTED);
+                g.centeredText(font,"?",r.x()+step/2,r.y()+(step-8)/2,MUTED);
                 if (index==hoverIndex) tip=Component.literal(tr("missing",library.categories().get(active.custom()).itemId(index)));
             }
-            if (presets && j%9==0 && x>=layout.gx()+12) g.drawString(font,Integer.toString(scroll+j/9+1),r.x()-10,r.y()+5,MUTED,false);
+            if (presets && j%9==0 && x>=layout.gx()+12) g.text(font,Integer.toString(scroll+j/9+1),r.x()-10,r.y()+5,MUTED,false);
         }
         if (items.isEmpty()) {
             String msg=fit(tr(searching()?"none":"empty"),cols*step-8);
             int center=y+rows*step/2;
             g.fill(x,center-10,x+cols*step,center+10,0xe5182024);
-            g.drawCenteredString(font,msg,x+cols*step/2,center-4,WHITE);
+            g.centeredText(font,msg,x+cols*step/2,center-4,WHITE);
         }
         if (limit()>0) {
             Rect bar=track();
@@ -945,9 +1057,9 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         }
     }
 
-    private void playerPage(GuiGraphics g,int mx,int my) {
+    private void playerPage(GuiGraphicsExtractor g,int mx,int my) {
         int x=layout.savedX(),y=layout.invY()+lastShift;
-        InventoryScreen.renderEntityInInventoryFollowsMouse(g,x+44,y-48,x+119,y-3,19,0.0625f,mx,my,minecraft.player);
+        InventoryScreen.extractEntityInInventoryFollowsMouse(g,x+44,y-48,x+119,y-3,19,0.0625f,mx,my,minecraft.player);
         for (int i=5;i<=46;i++) {
             if (i>=36 && i<45) continue;
             Rect r=layout.inventory(i,lastShift);
@@ -956,7 +1068,7 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             ItemStack stack=i==46?ItemStack.EMPTY:actual.getItem();
             slot(g,r,stack,hover,false);
             if (stack.isEmpty() && (i<=8 || i>=45)) {
-                if (i==46) g.drawCenteredString(font,"×",r.x()+9,r.y()+5,0xffff9884);
+                if (i==46) g.centeredText(font,"×",r.x()+9,r.y()+5,0xffff9884);
                 else {
                     Item example=switch(i) {
                         case 5 -> Items.LEATHER_HELMET;
@@ -965,19 +1077,16 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
                         case 8 -> Items.LEATHER_BOOTS;
                         default -> Items.SHIELD;
                     };
-                    g.renderItem(example.getDefaultInstance(),r.x()+1,r.y()+1);
-                    g.pose().pushPose();
-                    g.pose().translate(0,0,210);
+                    g.item(example.getDefaultInstance(),r.x()+1,r.y()+1);
                     g.fill(r.x()+1,r.y()+1,r.x()+17,r.y()+17,0xb011161b);
-                    g.pose().popPose();
                 }
                 if (hover) tip=Component.literal(tr("slot"+i));
             }
         }
     }
 
-    private void footer(GuiGraphics g,int mx,int my) {
-        int sel=minecraft.player.getInventory().selected;
+    private void footer(GuiGraphicsExtractor g,int mx,int my) {
+        int sel=minecraft.player.getInventory().getSelectedSlot();
         if (sel!=hotSelected) {
             hotFrom=hotPosition();
             hotSelected=sel;
@@ -988,14 +1097,11 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
             Slot s=menu.getSlot((inventory()?36:45)+i);
             slot(g,r,s.getItem(),s==hoveredSlot,false);
         }
-        g.pose().pushPose();
-        g.pose().translate(0,0,229);
-        g.renderOutline(layout.gx()+Math.round(hotPosition()*STEP)-1,layout.hotY()-1,STEP+2,STEP+2,accent());
-        g.pose().popPose();
+        g.outline(layout.gx()+Math.round(hotPosition()*STEP)-1,layout.hotY()-1,STEP+2,STEP+2,accent());
         List<String> buttons=actions();
         int end=buttons.isEmpty()?layout.end():actionRect(0).x()-3;
         String label=editing()?tr("editing",nav.get(editId).name(),selected.size()+missing.size()):tr("hotbar");
-        if (end>layout.gx()+20) g.drawString(font,fit(label,end-layout.gx()),layout.gx(),bottomY()+3,MUTED,false);
+        if (end>layout.gx()+20) g.text(font,fit(label,end-layout.gx()),layout.gx(),bottomY()+3,MUTED,false);
         for (int i=0;i<buttons.size();i++) {
             String id=buttons.get(i);
             Rect r=actionRect(i);
@@ -1009,35 +1115,33 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         if (!library.error().isBlank()) note=tr("diskError");
         int space=layout.end()-layout.gx()-9*STEP-6;
         if (!note.isEmpty() && (space>=font.width(note) || !editing() || end<=layout.gx()+20)) {
-            if (space>=font.width(note)) g.drawString(font,note,layout.end()-font.width(note),layout.hotY()+5,WHITE,false);
+            if (space>=font.width(note)) g.text(font,note,layout.end()-font.width(note),layout.hotY()+5,WHITE,false);
             else {
                 note=fit(note,imageWidth-10);
                 int cx=leftPos+imageWidth/2, y=topPos>=19 ? topPos-12 : topPos+imageHeight/2;
                 if (topPos>=19 || Util.getMillis()<messageUntil || !library.error().isBlank()) {
-                    g.pose().pushPose();
-                    g.pose().translate(0,0,260);
                     g.fill(cx-font.width(note)/2-5,y-4,cx+font.width(note)/2+5,y+12,0xf01b2226);
-                    g.drawCenteredString(font,note,cx,y,WHITE);
-                    g.pose().popPose();
+                    g.centeredText(font,note,cx,y,WHITE);
                 }
             }
         }
     }
 
-    private void popup(GuiGraphics g,int mx,int my,float partial) {
+    private void popup(GuiGraphicsExtractor g,int mx,int my,float partial) {
         g.fill(0,0,width,height,0x9205090b);
         int x=width/2,y=height/2;
         g.fill(x-110,y-40,x+110,y+43,0xff1e262a);
-        g.renderOutline(x-110,y-40,220,83,LINE);
-        g.drawString(font,tr(dialog),x-100,y-29,WHITE,false);
-        if (dialog.equals("delete")) g.drawString(font,fit(tr("confirmDelete",nav.get(editId).name()),200),x-100,y-4,0xffffaf95,false);
-        else name.render(g,mx,my,partial);
+        g.outline(x-110,y-40,220,83,LINE);
+        g.text(font,tr(dialog),x-100,y-29,WHITE,false);
+        if (dialog.equals("delete")) g.text(font,fit(tr("confirmDelete",nav.get(editId).name()),200),x-100,y-4,0xffffaf95,false);
+        else name.extractRenderState(g,mx,my,partial);
         button(g,cancelRect(),tr("cancel"),cancelRect().hit(mx,my));
         button(g,confirmRect(),tr(dialog.equals("delete")?"delete":"confirm"),confirmRect().hit(mx,my));
     }
 
-    @Override public void render(GuiGraphics g,int mx,int my,float partial) {
+    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float partial) {
         if (layout==null) return;
+        arrangeTools();
         animateSidebar();
         lastShift=offset();
         point(mx,my);
@@ -1046,40 +1150,42 @@ public final class QuickPickScreen extends CreativeModeInventoryScreen {
         tipStack=ItemStack.EMPTY;
         int color=(Math.round(settings.opacity*2.55f)<<24) | 0x151d21;
         g.fill(leftPos,topPos,layout.right(),layout.bottom(),color);
-        g.renderOutline(leftPos,topPos,imageWidth,imageHeight,0x9b485357);
-        NeoForge.EVENT_BUS.post(new ContainerScreenEvent.Render.Background(this,g,mx,my));
+        g.outline(leftPos,topPos,imageWidth,imageHeight,0x9b485357);
+    }
+
+    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float partial) {
+        if (layout==null) return;
         sidebar(g,mx,my);
         header(g,mx,my,partial);
         if (inventory()) playerPage(g,mx,my);
         else content(g,mx,my);
         float fade=1-progress(transition);
         if (fade>0) {
-            g.pose().pushPose();
-            g.pose().translate(0,0,245);
             g.fill(layout.gx(),layout.gy(),layout.end(),bottomY(),(Math.round(fade*170)<<24)|0x131a1c);
-            g.pose().popPose();
         }
         footer(g,mx,my);
-        g.pose().pushPose();
-        g.pose().translate(leftPos,topPos,0);
-        NeoForge.EVENT_BUS.post(new ContainerScreenEvent.Render.Foreground(this,g,mx,my));
-        g.pose().popPose();
-        g.pose().pushPose();
-        g.pose().translate(0,0,330);
-        if (options!=null) options.render(g,mx,my,partial);
+        boolean blocked = options!=null || dialog!=null || sortMenu!=null;
+        for (AbstractWidget widget : Screens.getWidgets(this)) {
+            if (tool(widget))
+                widget.extractRenderState(g,blocked ? -1 : mx,blocked ? -1 : my,partial);
+        }
+        ScreenEvents.afterForeground(this).invoker().afterForeground(this,g,mx,my,partial);
+        // JEI draws container overlays at the start of this vanilla pass, even with an empty cursor.
+        // Let vanilla draw the real carried stack once. QuickPick only adds its local drag preview.
+        extractCarriedItem(g,mx,my);
+        g.nextStratum();
+        if (options!=null) options.render(g,mx,my,partial,layout);
         else if (dialog!=null) popup(g,mx,my,partial);
         else if (sortMenu!=null) sortMenu.render(g,font,layout,accent());
-        else {
-            ItemStack cursor=menu.getCarried();
-            if (!dragStack.isEmpty()) cursor=dragStack;
-            else if (Math.abs(mx-pressX)+Math.abs(my-pressY)>4) {
+        else if (menu.getCarried().isEmpty()) {
+            ItemStack cursor=dragStack;
+            if (cursor.isEmpty() && Math.abs(mx-pressX)+Math.abs(my-pressY)>4) {
                 if (dragIndex>=0 && dragIndex<items.size()) cursor=items.get(dragIndex);
                 if (dragCategory!=null) cursor=dragCategory.icon();
             }
             if (!cursor.isEmpty()) drawStack(g,cursor,mx-9,my-9);
-            else if (tip!=null) g.renderTooltip(font,tip,mx,my);
-            else if (!tipStack.isEmpty()) g.renderTooltip(font,tipStack,mx,my);
+            else if (tip!=null) g.setTooltipForNextFrame(font,tip,mx,my);
+            else if (!tipStack.isEmpty()) g.setTooltipForNextFrame(font,tipStack,mx,my);
         }
-        g.pose().popPose();
     }
 }

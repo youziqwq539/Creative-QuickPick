@@ -62,6 +62,8 @@ final class Navigation {
                 rows.add(new Entry("source/" + g.id(), g.name(), g.icon(), g.items(), -1));
             }
         } else {
+            rows.add(new Entry("all_items", I18n.get("quickpick.all_items"),
+                    Items.NETHER_STAR.getDefaultInstance(), catalog.available(), -1));
             for (boolean vanilla : new boolean[]{true, false}) {
                 boolean first = true;
                 for (Catalog.Group g : catalog.groups()) {
@@ -84,7 +86,7 @@ final class Navigation {
     }
 
     Entry defaultEntry() {
-        for (Entry e : rows) if (e.group() && e.custom() == -1) return e;
+        for (Entry e : rows) if (e.group() && e.custom() == -1 && !e.id().equals("all_items")) return e;
         for (Entry e : rows) if (e.group()) return e;
         return inventory;
     }
@@ -94,6 +96,7 @@ final class Navigation {
         if (y >= layout.top()+4 && y < layout.top()+44) return y < layout.top()+24 ? inventory : saved;
         if (y >= layout.bottom()-24 && y < layout.bottom()-4) return settings;
         if (y < layout.navY() || y >= layout.navY() + layout.navRows() * NAV) return null;
+        if (overTrack(x, y)) return null;
         int i = state.sidebar + ((int)y - layout.navY()) / NAV;
         return i < rows.size() ? rows.get(i) : null;
     }
@@ -109,6 +112,44 @@ final class Navigation {
         int i = rows.indexOf(e);
         if (i >= 0) state.sidebar = Math.clamp(state.sidebar, Math.max(0, i-layout.navRows()+1), i);
         scroll(0);
+    }
+
+    private double grab = -1;
+
+    Layout.Rect track() {
+        return new Layout.Rect(layout.left()+layout.side()-6, layout.navY(), 6, layout.navRows()*NAV);
+    }
+
+    boolean overTrack(double x, double y) {
+        return rows.size() > layout.navRows() && track().hit(x,y);
+    }
+
+    Layout.Rect thumb() {
+        Layout.Rect bar = track();
+        int height = Math.max(7, bar.h()*layout.navRows()/rows.size());
+        int top = bar.y() + (bar.h()-height)*state.sidebar / Math.max(1, rows.size()-layout.navRows());
+        return new Layout.Rect(bar.x()+1, top, 3, height);
+    }
+
+    boolean dragging() { return grab >= 0; }
+    void release() { grab = -1; }
+
+    void press(double y) {
+        Layout.Rect thumb = thumb();
+        double offset = y - thumb.y();
+        if (offset >= 0 && offset < thumb.h()) {
+            grab = offset;
+        } else {
+            grab = thumb.h()/2.0;
+            drag(y);
+        }
+    }
+
+    void drag(double y) {
+        Layout.Rect bar = track();
+        int travel = bar.h()-thumb().h();
+        double fraction = Math.clamp((y-bar.y()-grab)/Math.max(1,travel), 0.0, 1.0);
+        state.sidebar = (int)Math.round(fraction * Math.max(0,rows.size()-layout.navRows()));
     }
 
     void scroll(int diff) {

@@ -13,6 +13,7 @@
   "quickpick.sort.locked": "正在编辑此分类 · 拖动物品调整手动顺序",
   "quickpick.create": "新建分类 +",
   "quickpick.sources": "按模组查找",
+  "quickpick.all_items": "所有物品",
   "quickpick.groups": "返回分类",
   "quickpick.minecraft": "Minecraft",
   "quickpick.mods": "模组",

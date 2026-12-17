@@ -1,0 +1,91 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+def shared = new Properties()
+file('../gradle.properties').withInputStream { shared.load(it) }
+group = 'dev.creativequickpick'
+version = shared.mod_version
+base.archivesName = 'creative_quickpick-neoforge-1.21.1'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+repositories { mavenCentral() }
+
+def smoke = providers.gradleProperty('smoke').isPresent()
+def profile = providers.gradleProperty('profile').getOrElse('plain')
+def clientDir = file('run/client')
+if (smoke) {
+    if (!(profile in ['plain', 'jei', 'emi', 'colors'])) throw new GradleException('Unknown smoke profile')
+    def release = file("build/libs/${base.archivesName.get()}-${version}.jar")
+    if (!release.isFile()) throw new GradleException('Run the NeoForge build first')
+    clientDir = file("run/${version}/${profile}/${UUID.randomUUID()}/run")
+    layout.buildDirectory = file('build/smoke')
+    sourceSets.main.java.setSrcDirs(['src/smoke/java'])
+    sourceSets.main.resources.setSrcDirs(['src/smoke/resources'])
+    dependencies { compileOnly files(release) }
+    tasks.named('jar') { enabled = false }
+    tasks.register('prepareSmoke', Copy) {
+        from release
+        if (profile != 'plain') {
+            from("../run/${profile}/run/mods") { include '*.jar'; exclude 'creative_quickpick-*.jar' }
+        }
+        into new File(clientDir, 'mods')
+    }
+} else {
+    // Share layout, preferences, navigation, translations and tests with Fabric.
+    // Use the local implementation for classes that depend on the game version.
+    def sharedJava = file('../src/main/java')
+    sourceSets.main.java {
+        srcDir sharedJava
+        exclude { entry ->
+            entry.file.toPath().startsWith(sharedJava.toPath()) &&
+                    (entry.name == 'GuiMixin.java' || file("src/main/java/${entry.path}").isFile())
+        }
+    }
+    sourceSets.test.java.srcDir '../src/test/java'
+    tasks.named('processResources') {
+        from('../src/main/resources') { include 'assets/**', 'creative_quickpick.png' }
+        inputs.property('version', project.version)
+        filesMatching('META-INF/neoforge.mods.toml') { expand(version: project.version) }
+    }
+}
+
+neoForge {
+    version = neo_version
+    runs {
+        client {
+            client()
+            gameDirectory = clientDir
+            programArguments.addAll '--width', '1280', '--height', (smoke && (profile == 'plain' || project.hasProperty('tall')) ? '960' : '720')
+            if (smoke && profile == 'jei') systemProperty 'qp.jei', 'true'
+            if (smoke && profile == 'colors') systemProperty 'qp.colors', 'true'
+        }
+    }
+    mods {
+        if (smoke) {
+            quickpick_test { sourceSet sourceSets.main }
+        } else {
+            creative_quickpick { sourceSet sourceSets.main }
+        }
+    }
+}
+if (smoke) tasks.named('runClient') {
+    dependsOn 'prepareSmoke'
+    doLast {
+        def log = new File(clientDir, 'logs/latest.log')
+        if (!log.isFile() || !log.getText('UTF-8').contains('[QP-SMOKE] Finished with 0 failure(s)')) {
+            throw new GradleException("Smoke test failed or stopped early. See ${log}")
+        }
+    }
+}
+dependencies {
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.slf4j:slf4j-api:2.0.9'
+    testImplementation 'com.ibm.icu:icu4j:73.2'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('test') { useJUnitPlatform() }
+tasks.named('jar') { from('../LICENSE') { into 'META-INF' } }

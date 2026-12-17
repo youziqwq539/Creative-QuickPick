@@ -1,14 +1,17 @@
 package dev.creativequickpick;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.creativequickpick.Layout.Rect;
 import dev.creativequickpick.data.Settings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,11 +57,11 @@ public final class SettingsPanel {
         color.setBordered(false);
         color.setTextShadow(false);
         color.setMaxLength(7);
-        color.setFilter(value -> HEX.matcher(value).matches());
         color.setResponder(value -> {
             String digits = value.startsWith("#") ? value.substring(1) : value;
-            if (digits.length() == 6) settings.accent = Integer.parseInt(digits, 16);
-            color.setTextColor(digits.length() == 6 ? TEXT : 0xffffa68d);
+            boolean valid = digits.length() == 6 && HEX.matcher(value).matches();
+            if (valid) settings.accent = Integer.parseInt(digits, 16);
+            color.setTextColor(valid ? TEXT : 0xffffa68d);
         });
         updateColor();
 
@@ -66,8 +69,8 @@ public final class SettingsPanel {
                 "auto", "medium", "small");
         stepper(2, delta -> settings.opacity = Math.clamp(settings.opacity + delta * 5, 10, 100));
         stepper(4, delta -> settings.duration = Math.clamp(settings.duration + delta * 25, 0, 2000));
-        choices(5, () -> settings.reserveSpace ? 1 : 0, i -> settings.reserveSpace = i == 1,
-                "priority", "reserve");
+        choices(5, () -> settings.recipeSidebar.ordinal(), i -> settings.recipeSidebar = Settings.RecipeSidebar.values()[i],
+                "auto", "priority", "reserve");
         choices(6, () -> settings.pinyin ? 0 : 1, i -> settings.pinyin = i == 0, "on", "off");
         choices(7, () -> settings.globalSearch ? 0 : 1, i -> settings.globalSearch = i == 0,
                 "global", "category");
@@ -110,17 +113,17 @@ public final class SettingsPanel {
         color.setValue(String.format(Locale.ROOT, "#%06X", settings.accent));
     }
 
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+    public void render(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial, Layout preview) {
         int accent = 0xff000000 | settings.accent;
         g.fill(0, 0, width, height, 0x9906090d);
         g.fill(left, top, left + WIDTH, top + HEIGHT, 0xcc14181e);
-        g.renderOutline(left, top, WIDTH, HEIGHT, 0xff464d55);
+        g.outline(left, top, WIDTH, HEIGHT, 0xff464d55);
         g.fill(left + 1, top + 1, left + 4, top + 23, accent);
-        g.drawString(font, text("title"), left + 12, top + 8, TEXT, false);
-        g.drawCenteredString(font, "×", close.x() + 8, close.y() + 4, close.hit(mouseX, mouseY) ? accent : MUTED);
+        g.text(font, text("title"), left + 12, top + 8, TEXT, false);
+        g.centeredText(font, "×", close.x() + 8, close.y() + 4, close.hit(mouseX, mouseY) ? accent : MUTED);
         g.fill(left + 1, top + 23, left + WIDTH - 1, top + 24, 0x35ffffff);
         for (int i = 0; i < LABELS.length; i++) {
-            g.drawString(font, text(LABELS[i]), left + 12, row(i) + 4, MUTED, false);
+            g.text(font, text(LABELS[i]), left + 12, row(i) + 4, MUTED, false);
         }
         for (Button button : buttons) {
             Rect r = button.area();
@@ -129,41 +132,40 @@ public final class SettingsPanel {
             int fill = selected ? 0x48000000 | settings.accent : hover ? 0x38ffffff : 0x16ffffff;
             g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), fill);
             if (selected) g.fill(r.x(), r.y() + r.h() - 2, r.x() + r.w(), r.y() + r.h(), accent);
-            if (hover) g.renderOutline(r.x(), r.y(), r.w(), r.h(), 0x80ffffff);
-            g.drawCenteredString(font, button.label(), r.x() + r.w() / 2, r.y() + (r.h() - 8) / 2,
+            if (hover) g.outline(r.x(), r.y(), r.w(), r.h(), 0x80ffffff);
+            g.centeredText(font, button.label(), r.x() + r.w() / 2, r.y() + (r.h() - 8) / 2,
                     selected || hover ? TEXT : MUTED);
         }
         drawSlider(g, mouseX, mouseY, accent);
-        g.drawCenteredString(font, settings.opacity + "%", controls + CONTROLS / 2, row(2) + 4, TEXT);
+        g.centeredText(font, settings.opacity + "%", controls + CONTROLS / 2, row(2) + 4, TEXT);
         String duration = settings.duration == 0 ? text("off") : settings.duration + " ms";
-        g.drawCenteredString(font, duration, controls + CONTROLS / 2, row(4) + 4, TEXT);
+        g.centeredText(font, duration, controls + CONTROLS / 2, row(4) + 4, TEXT);
         for (int i = 0; i < SWATCHES.length; i++) {
             Rect r = swatch(i);
             g.fill(r.x() + 2, r.y() + 2, r.x() + r.w() - 2, r.y() + r.h() - 2, 0xff000000 | SWATCHES[i]);
             if (settings.accent == SWATCHES[i] || r.hit(mouseX, mouseY)) {
-                g.renderOutline(r.x(), r.y(), r.w(), r.h(), TEXT);
+                g.outline(r.x(), r.y(), r.w(), r.h(), TEXT);
             }
         }
         g.fill(colorBox.x(), colorBox.y(), colorBox.x() + colorBox.w(), colorBox.y() + colorBox.h(), 0x99000000);
-        g.renderOutline(colorBox.x(), colorBox.y(), colorBox.w(), colorBox.h(), color.isFocused() ? accent : 0xff555e65);
-        color.render(g, mouseX, mouseY, partial);
+        g.outline(colorBox.x(), colorBox.y(), colorBox.w(), colorBox.h(), color.isFocused() ? accent : 0xff555e65);
+        color.extractRenderState(g, mouseX, mouseY, partial);
 
         g.fill(left + 1, done.y() - 7, left + WIDTH - 1, done.y() - 6, 0x35ffffff);
-        Layout preview = Layout.fit(width, height, settings);
         String capacity = I18n.get("quickpick.options.capacity", preview.cols(), preview.cols() * preview.rows());
-        g.drawCenteredString(font, capacity, left + 153, done.y() + 5, MUTED);
+        g.centeredText(font, capacity, left + 153, done.y() + 5, MUTED);
         g.fill(done.x(), done.y(), done.x() + done.w(), done.y() + done.h(), accent);
-        if (done.hit(mouseX, mouseY)) g.renderOutline(done.x(), done.y(), done.w(), done.h(), TEXT);
+        if (done.hit(mouseX, mouseY)) g.outline(done.x(), done.y(), done.w(), done.h(), TEXT);
         int brightness = (settings.accent >> 16) * 299 + (settings.accent >> 8 & 255) * 587 + (settings.accent & 255) * 114;
         String label = text("done");
-        g.drawString(font, label, done.x() + (done.w() - font.width(label)) / 2, done.y() + 5,
+        g.text(font, label, done.x() + (done.w() - font.width(label)) / 2, done.y() + 5,
                 brightness > 140000 ? 0xff11161a : TEXT, false);
     }
 
-    private void drawSlider(GuiGraphics g, int mouseX, int mouseY, int accent) {
+    private void drawSlider(GuiGraphicsExtractor g, int mouseX, int mouseY, int accent) {
         int percent = Math.round(settings.slotSize * 100f / Settings.DEFAULT_SLOT_SIZE);
         String value = settings.slotSize + "px  " + percent + "%";
-        g.drawString(font, value, slider.x() - 7 - font.width(value), slider.y() + 4, TEXT, false);
+        g.text(font, value, slider.x() - 7 - font.width(value), slider.y() + 4, TEXT, false);
 
         int y = slider.y() + slider.h() / 2;
         int start = slider.x() + THUMB / 2;
@@ -176,14 +178,16 @@ public final class SettingsPanel {
         g.fill(x - 2, y - 4, x + 3, y + 4, accent);
     }
 
-    public boolean click(double x, double y, int button) {
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
+    public boolean click(MouseButtonEvent event, boolean doubleClick) {
+        double x = event.x(), y = event.y();
+        int button = event.button();
+        if (button != InputConstants.MOUSE_BUTTON_LEFT) return false;
         dragging = false;
         if (close.hit(x, y) || done.hit(x, y) || x < left || y < top || x >= left + WIDTH || y >= top + HEIGHT) {
             return true;
         }
         if (colorBox.hit(x, y)) {
-            if (color.isFocused()) color.onClick(x, y);
+            if (color.isFocused()) color.onClick(event, doubleClick);
             else {
                 color.setFocused(true);
                 color.moveCursorToEnd(false);
@@ -217,29 +221,30 @@ public final class SettingsPanel {
     }
 
     public void drag(double x, double y, int button) {
-        if (!dragging || button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
+        if (!dragging || button != InputConstants.MOUSE_BUTTON_LEFT) return;
         double fraction = Math.clamp((x - slider.x() - THUMB / 2) / TRACK, 0.0, 1.0);
         settings.slotSize = Settings.MIN_SLOT_SIZE
                 + (int) Math.round(fraction * (Settings.MAX_SLOT_SIZE - Settings.MIN_SLOT_SIZE));
     }
 
     public void release(double x, double y, int button) {
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
+        if (button != InputConstants.MOUSE_BUTTON_LEFT) return;
         drag(x, y, button);
         dragging = false;
     }
 
-    public boolean key(int key, int scan, int mods) {
-        if (key == GLFW.GLFW_KEY_ESCAPE) return true;
-        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+    public boolean key(KeyEvent event) {
+        int key = event.key();
+        if (key == InputConstants.KEY_ESCAPE) return true;
+        if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
             if (!color.isFocused()) return true;
             color.setFocused(false);
             updateColor();
-        } else if (color.isFocused()) color.keyPressed(key, scan, mods);
+        } else if (color.isFocused()) color.keyPressed(event);
         return false;
     }
 
-    public void type(char c, int mods) {
-        if (color.isFocused()) color.charTyped(c, mods);
+    public void type(CharacterEvent event) {
+        if (color.isFocused()) color.charTyped(event);
     }
 }

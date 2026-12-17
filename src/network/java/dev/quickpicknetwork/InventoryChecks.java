@@ -6,12 +6,16 @@ import dev.creativequickpick.data.Library;
 import dev.creativequickpick.data.Settings.Sort;
 import dev.creativequickpick.search.Catalog;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.slf4j.Logger;
 
-import static org.lwjgl.glfw.GLFW.*;
+import static com.mojang.blaze3d.platform.InputConstants.*;
 
 /** Runs on the client thread. All inventory changes go through the real picker UI. */
 final class InventoryChecks {
@@ -22,16 +26,19 @@ final class InventoryChecks {
     private InventoryChecks() {}
 
     static void first(Minecraft mc, QuickPickScreen screen) {
-        check(mc.player.getInventory().isEmpty() && mc.player.getInventory().selected == 0
+        check(mc.player.getInventory().isEmpty() && mc.player.getInventory().getSelectedSlot() == 0
                 && screen.getMenu().getCarried().isEmpty(), "Fresh player has empty inventory and selected slot 1");
         check(new Library().categories().isEmpty() && screen.gridColumns() == 25,
                 "Isolated category storage and default 640x360 layout");
         click(screen, screen.nav("minecraft:colored_blocks"));
-        check(hover(screen, 0).is(Items.WHITE_WOOL) && new Library().settings.sort == Sort.VANILLA,
+        check(hover(screen, 0).is(Items.WOOL.white()) && new Library().settings.sort == Sort.VANILLA,
                 "Default order matches vanilla on the dedicated server");
         sort(screen, Sort.COLOR);
-        check(hover(screen, 0).is(Items.RED_WOOL) && hover(screen, 3).is(Items.RED_CONCRETE),
-                "Same dye stays together without server-side NeoForge tags");
+        // Wool and concrete families now also include stairs and slabs.
+        int concrete = 0;
+        while (concrete < screen.gridColumns() && !hover(screen, concrete).is(Items.CONCRETE.red())) concrete++;
+        check(hover(screen, 0).is(Items.WOOL.red()) && concrete < screen.gridColumns(),
+                "Same dye stays together without server-side common tags");
         click(screen, screen.nav("minecraft:building_blocks"));
         sort(screen, Sort.TYPE);
         check(hover(screen, 0).is(Items.OAK_LOG) && hover(screen, 4).is(Items.SPRUCE_LOG),
@@ -41,12 +48,12 @@ final class InventoryChecks {
         drag(screen, screen.cell(pick), screen.hotbar(0));
         check(mc.player.getMainHandItem().is(Items.DIAMOND_PICKAXE), "Global pinyin search and drag to main hand");
         int stone = find(screen, "minecraft:stone", Items.STONE);
-        press(screen, mc.options.keyHotbarSlots[2].getKey().getValue());
+        press(screen, mc.options.keyHotbarSlots[2].getDefaultKey().getValue());
         verifyInventory(mc, screen, false, "Stone shortcut");
 
         click(screen, screen.nav("create"));
-        for (char c : CATEGORY.toCharArray()) screen.charTyped(c, 0);
-        press(screen, GLFW_KEY_ENTER);
+        for (char c : CATEGORY.toCharArray()) screen.charTyped(new CharacterEvent(c));
+        press(screen, KEY_RETURN);
         categoryId = category().id();
         // In edit mode the normal hover slot is suppressed. Repeat the two queries
         // using the exact indices observed before opening the editor.
@@ -65,9 +72,9 @@ final class InventoryChecks {
         verifyCategory(screen);
         screen.queryBox().setValue("@minecraft");
         hover(screen, 0);
-        press(screen, GLFW_KEY_S);
+        press(screen, KEY_S);
         check(screen.firstVisibleIndex() == screen.gridColumns(), "S scrolled the multiplayer catalogue one row");
-        press(screen, GLFW_KEY_W);
+        press(screen, KEY_W);
         check(screen.firstVisibleIndex() == 0, "W returned the catalogue to the top");
         screen.queryBox().setValue("");
         click(screen, screen.foldButton());
@@ -78,7 +85,7 @@ final class InventoryChecks {
         click(screen, screen.nav("settings"));
         int x = (screen.width - 292) / 2, y = (screen.height - 224) / 2 + 53;
         drag(screen, new int[]{x + 185, y}, new int[]{x + 275, y});
-        press(screen, GLFW_KEY_ESCAPE);
+        press(screen, KEY_ESCAPE);
         check(screen.gridColumns() == 19 && screen.gridRows() == 9
                 && screen.hotbar(8)[0] - screen.hotbar(0)[0] == 8 * 18, "28px catalogue with fixed nine-slot hotbar");
         verifyCategory(screen);
@@ -109,7 +116,7 @@ final class InventoryChecks {
         catalog.refresh();
         var available = catalog.search("@minecraft", null);
         screen.queryBox().setValue("@minecraft");
-        screen.resize(mc, 320, 240);
+        screen.resize(320, 240);
         check(screen.gridColumns() == 9 && screen.gridRows() == 5 && screen.foldButton() == null,
                 "Narrow layout preserved the search and 28px grid");
         int[] p = screen.cell(0);
@@ -117,7 +124,7 @@ final class InventoryChecks {
         int last = available.size() - 1 - screen.firstVisibleIndex();
         check(last >= 0 && last < screen.gridRows() * screen.gridColumns()
                 && ItemStack.matches(available.getLast(), hover(screen, last)), "Scrolled to last available item at 320x240");
-        screen.resize(mc, width, height);
+        screen.resize(width, height);
         p = screen.cell(0);
         screen.mouseScrolled(p[0], p[1], 0, 10000);
         check(screen.firstVisibleIndex() == 0 && ItemStack.matches(available.getFirst(), hover(screen, 0)),
@@ -157,7 +164,7 @@ final class InventoryChecks {
                 throw new AssertionError(label + " slot " + i + " expected " + expected + ", got " + actual);
             }
         }
-        check(inv.selected == 0 && screen.getMenu().getCarried().isEmpty(),
+        check(inv.getSelectedSlot() == 0 && screen.getMenu().getCarried().isEmpty(),
                 label + " verified all item positions, counts, main-hand selection and empty cursor");
     }
 
@@ -202,9 +209,13 @@ final class InventoryChecks {
         return slot == null ? ItemStack.EMPTY : slot.getItem().copy();
     }
 
+    private static MouseButtonEvent mouse(int[] xy, int button) {
+        return new MouseButtonEvent(xy[0], xy[1], new MouseButtonInfo(button, 0));
+    }
+
     private static void press(QuickPickScreen screen, int key) {
-        screen.keyPressed(key, 0, 0);
-        screen.keyReleased(key, 0, 0);
+        screen.keyPressed(new KeyEvent(key, 0, 0));
+        screen.keyReleased(new KeyEvent(key, 0, 0));
     }
 
     private static void sort(QuickPickScreen screen, Sort order) {
@@ -215,14 +226,14 @@ final class InventoryChecks {
     private static void click(QuickPickScreen screen, int[] xy) {
         if (xy == null) throw new AssertionError("Missing click target");
         screen.mouseMoved(xy[0], xy[1]);
-        screen.mouseClicked(xy[0], xy[1], 0);
-        screen.mouseReleased(xy[0], xy[1], 0);
+        screen.mouseClicked(mouse(xy, MOUSE_BUTTON_LEFT), false);
+        screen.mouseReleased(mouse(xy, MOUSE_BUTTON_LEFT));
     }
 
     private static void drag(QuickPickScreen screen, int[] from, int[] to) {
-        screen.mouseClicked(from[0], from[1], 0);
-        screen.mouseDragged(to[0], to[1], 0, to[0] - from[0], to[1] - from[1]);
-        screen.mouseReleased(to[0], to[1], 0);
+        screen.mouseClicked(mouse(from, MOUSE_BUTTON_LEFT), false);
+        screen.mouseDragged(mouse(to, MOUSE_BUTTON_LEFT), to[0] - from[0], to[1] - from[1]);
+        screen.mouseReleased(mouse(to, MOUSE_BUTTON_LEFT));
     }
 
     private static void check(boolean ok, String label) {

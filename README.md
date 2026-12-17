@@ -2,19 +2,22 @@
 
 # Creative QuickPick · 创造速取
 
-[Download 1.0.0](https://github.com/youziqwq539/Creative-QuickPick/releases/tag/v1.0.0) · [Report an issue](https://github.com/youziqwq539/Creative-QuickPick/issues)
+[Report an issue](https://github.com/youziqwq539/Creative-QuickPick/issues) · [Fabric Loader](https://fabricmc.net/use/installer/) · [Fabric API](https://modrinth.com/mod/fabric-api)
 
-Find building materials by color, browse stairs and slabs by type, or save your own palettes. Creative QuickPick is a client-side creative inventory for Minecraft Java 1.21.1 with NeoForge 21.1.248 or newer in the 21.1 series. Install the JAR in your client's `mods` folder and open your inventory in Creative mode. The default order stays unchanged until you choose a sort mode.
-
-适用于 Minecraft Java 版 1.21.1 的纯客户端创造物品栏。当前版本为 1.0.0，使用 NeoForge 21.1.248 和 Java 21 构建。
+Find building materials by color, browse stairs and slabs by type, or save your own palettes. Creative QuickPick 1.0.3 runs on Fabric 26.3 or NeoForge 1.21.1. Install the matching client JAR and open your inventory in Creative mode. QuickPick automatically leaves room for JEI when it is installed.
 
 ## 安装
 
-1. 使用 Minecraft 1.21.1 的 NeoForge 实例，加载器版本需为 21.1.248 或更新的 21.1.x。
-2. 把 `creative_quickpick-neoforge-1.21.1-1.0.0.jar` 放入该客户端实例的 `mods` 目录。升级时先将旧版 JAR 移出该目录，两个版本只保留一个。无需单独安装拼音库、JEI、EMI 或服务端组件。
-3. 进入拥有创造权限的世界，按物品栏键，默认为 E。生存模式沿用原版界面。
+按游戏版本选择一个创造速取 1.0.3 客户端文件，放进对应实例的 `mods` 目录。更新时替换旧版 JAR，保留原有配置和自建分类。
 
-**多人游戏**　只需在想使用创造速取的客户端安装。已在本机 Minecraft 1.21.1 原版独立服验证，服务器和另一名玩家均无需安装。玩家需要由服务器授予创造模式，无需 OP 权限。
+| Minecraft Java 版 | 运行环境 | 文件 |
+| --- | --- | --- |
+| 26.3 | Java 25、Fabric Loader 0.20.1 或更新版本、Fabric API 0.166.2+26.3 或兼容更新版 | `creative_quickpick-fabric-26.3-1.0.3.jar` |
+| 1.21.1 | Java 21、NeoForge 21.1.248 或更新的 21.1 版本 | `creative_quickpick-neoforge-1.21.1-1.0.3.jar` |
+
+无需单独安装拼音库或配方模组。进入拥有创造权限的世界，按物品栏键，默认为 E。生存模式沿用原版界面。
+
+**多人游戏**　只需在使用创造速取的客户端安装。物品栏操作沿用游戏的创造模式权限和同步机制。
 
 ![按颜色浏览染色方块](docs/colors.png)
 
@@ -35,6 +38,8 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 
 ## 其他常用操作
 
+- **所有物品**。在左侧“按模组查找”下方点击下界之星图标，浏览当前可用的原版和模组创造物品。相同物品去重，不同组件变体分别保留。可在这里排序、搜索或拖入自建分类。
+- **拖动分类滚动条**。分类超过一屏时，按住左栏右边缘的滑块上下拖动，或单击轨道跳转。折叠成图标后也能使用。
 - **W / S 滚动**。鼠标放在左侧分类列表或右侧物品网格上，按 W 向上、S 向下，一次一行。按住 250 毫秒后，每秒连续滚动约 12 行。输入文字或打开设置时停止滚动。搜索完成后按 Enter 即可继续使用 W / S。
 - **折叠分类栏**。点分类标题左边的箭头切换图标模式。悬停图标可以看到分类名，仍可拖动物品到自建分类。收起状态会保存。很窄的界面会自动收起并隐藏按钮，空间足够后恢复原来的选择。
 - **调整物品格**。打开左下角的“界面设置”，点击或拖动第二行的“物品格大小”滑块。范围为 12～28 GUI 像素，默认 18 像素（100%）。右侧目录即时重排，窗口底部显示每排格数与单屏容量。背包、装备、已保存的快捷栏和底部九格大小固定。
@@ -47,7 +52,7 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 | 18 px | 25 × 14，共 350 格 | 30 × 14，共 420 格 |
 | 28 px | 16 × 9，共 144 格 | 19 × 9，共 171 格 |
 
-从 beta.1、beta.2 或 beta.3 升级可直接沿用分类和设置文件。旧配置缺少 `sort` 时使用“默认”。回退时退出游戏，将 1.0.0 的 JAR 换回此前版本即可。
+从 NeoForge 1.21.1 迁移时，可先备份旧实例的 `config/creative_quickpick/`，再将分类和设置复制到新实例的同名目录。跨版本后，注册名或数据组件发生变化的物品可能显示为问号。旧配置缺少 `sort` 时使用“默认”。
 
 ## 取物与搜索
 
@@ -76,11 +81,21 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 
 **原版删除槽仍然有效。** 在玩家物品栏页，按住 Shift 点击删除槽会清空玩家背包。
 
+## 其他模组的按钮
+
+创造速取会把通过创造物品栏注册的标准按钮放在面板左上方。没有按钮时不预留空间。工具栏会随窗口大小自动换行，空间不足时物品网格会减少可见行数。
+
+按钮是否出现取决于其他模组的版本及其注册方式。直接在原版界面中自行绘制的按钮可能需要专门适配。
+
 ## 显示与保存
 
 左下角“界面设置”可切换自动、中等、小型面板，调整透明度、选中色、过渡时间、默认搜索范围、拼音和位置记忆。默认面板不透明度 80%，选中色 `#FF784E`，动效 175 毫秒，设为 0 可关闭动效。窄屏侧栏会收起文字，悬停显示名称。
 
-默认优先显示创造物品栏。需要 JEI 或 EMI 侧栏时，将“配方模组侧栏”设为“预留空间”。可用空间不足时优先保证九格快捷栏。配方侧栏的具体内容和快捷键由对应模组管理。
+**配方模组侧栏** 默认为“自动”。装有 JEI 时，创造速取会为右侧物品列表、搜索框和左侧书签留出空间。未安装 JEI 时仍使用原来的面板宽度。窄屏会先收起分类文字，保留九格快捷栏。
+
+- 想让创造面板使用全部可用宽度，可在“界面设置”中选择“不预留”。此时 JEI 可能没有足够空间显示物品。
+- 使用 EMI 等其他配方模组时，可选择“预留空间”。
+- 从旧版升级时，原来的“预留空间”会保留，原来的“物品栏优先”会转为“自动”。恢复默认设置也会回到“自动”。
 
 分类在同一个游戏实例的所有存档和服务器之间共享。配置在客户端实例目录下。
 
@@ -92,7 +107,9 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 
 ## 开发
 
-使用 JDK 21，在项目目录运行以下 PowerShell 命令。
+### Fabric 26.3
+
+将 `JAVA_HOME` 指向 JDK 25，在项目目录运行以下 PowerShell 命令。项目使用 Fabric Loom 1.19.4 和 Gradle 9.9.2。
 
 ```powershell
 .\gradlew.bat clean build
@@ -105,15 +122,24 @@ Find building materials by color, browse stairs and slabs by type, or save your 
 .\gradlew.bat -Psmoke runClient
 ```
 
-测试驱动位于 `src/smoke`，以独立模组加载。它在 `run/1.0.0/plain/run` 中创建临时平坦世界、切换中文、验证排序、取物和设置、写入测试用的分类和快捷栏预设、截图并退出。不要把开发测试目录指向实际游玩实例。成功日志含 `[QP-SMOKE] Finished with 0 failure(s)`。
+测试驱动位于 `src/smoke`，以独立 Fabric 模组加载构建好的 JAR。每次测试在 `run/fabric-26.3/1.0.3/plain/<会话 ID>/run` 中创建临时平坦世界、切换中文、验证排序、取物和设置、写入测试分类和快捷栏预设、截图并退出。成功日志含 `[QP-SMOKE] Finished with 0 failure(s)`。未通过检查时 Gradle 任务会失败。
 
-单独验证配方模组时，将相应的测试 JAR 及依赖放进 `run/jei/run/mods` 或 `run/emi/run/mods`，再分别添加 `-Pprofile=jei` 或 `-Pprofile=emi` 运行。交付 JAR 不包含测试驱动及第三方模组。
+测试可选配方模组时，将对应的 Fabric 26.3 版本及依赖放进 `run/fabric-26.3/1.0.3/jei/mods` 或 `run/fabric-26.3/1.0.3/emi/mods`，再分别添加 `-Pprofile=jei` 或 `-Pprofile=emi`。旧版 `colors` 场景依赖特定第三方物品 ID，只有提供对应的 Fabric 版本及依赖时才适用。交付 JAR 不包含测试驱动及第三方模组。
 
-复现本次模组方块配色测试时，将 Another Furniture 4.0.3、Dye Depot 2.1.3 和 Pomelo Building Materials 1.0.0 的 NeoForge 1.21.1 版本放进 `run/colors/run/mods`，运行 `.\gradlew.bat -Psmoke -Pprofile=colors runClient`。该场景会核对三套物品目录、同色分组、搜索、拖动取物和默认排列恢复，输出实机截图与逐格 CSV。
+### NeoForge 1.21.1
 
-### 独立服务端联机检查
+在根目录运行以下命令，使用 JDK 21。产物位于 `neoforge/build/libs/`。两个版本共用布局、配置、语言文件和单元测试，NeoForge 的客户端适配代码在 `neoforge/src/main/`。
 
-`python tools/check_multiplayer.py` 使用本地 NeoForm 缓存中的官方 1.21.1 服务端和 `dist/1.0.0` 中的发布包。需先用 Java 21 在 `run/1.0.0/network/vanilla` 初始化专用测试服，并由使用者确认 Minecraft EULA。脚本不会代为接受协议。
+```powershell
+.\gradlew.bat -p neoforge build
+.\gradlew.bat -p neoforge -Psmoke runClient
+```
+
+测试 JEI 时，将 1.21.1 NeoForge 版 JEI 放进根目录下的 `run/jei/run/mods/`，给第二条命令加上 `-Pprofile=jei`。截图在 `neoforge/run/1.0.3/jei/<会话 ID>/run/screenshots/`。两个版本的 JEI 测试均可添加 `-Ptall`，在 1280×960 窗口中验证 320×240 的高缩放布局。
+
+### Fabric 独立服务端联机检查
+
+`python tools/check_multiplayer.py` 使用本地 Fabric Loom 缓存中的官方 26.3 服务端和 `build/libs` 中的 Fabric 发布包。需先用 Java 25 在 `run/fabric-26.3/1.0.3/network/vanilla` 初始化专用测试服，并由使用者确认 Minecraft EULA。脚本不会代为接受协议。
 
 脚本会为测试服写入专用的服务器配置和白名单。测试服仅绑定 `127.0.0.1`，使用两个本机开发身份，不进行在线账号验证。请保持这个测试目录独立，不要用已有服务器或存档替换它。每次运行会创建新的世界及客户端目录。受测端加载发布包，观察端仅加载独立的观察驱动。联机测试会核对服务端背包、断线重连、旁观玩家手持物品显示和模式切换，结束时关闭两个客户端和测试服。
 

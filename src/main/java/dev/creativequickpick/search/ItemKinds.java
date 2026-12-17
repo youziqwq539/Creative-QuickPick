@@ -41,7 +41,7 @@ final class ItemKinds {
 
     static String key(ItemStack stack) {
         return classify(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
-                stack.getTags().map(tag -> tag.location().toString()).collect(Collectors.toSet()));
+                stack.tags().map(tag -> tag.location().toString()).collect(Collectors.toSet()));
     }
 
     static String classify(String id, Set<String> tags) {

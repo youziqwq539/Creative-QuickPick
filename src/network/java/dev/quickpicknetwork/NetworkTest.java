@@ -2,7 +2,11 @@ package dev.quickpicknetwork;
 
 import com.mojang.logging.LogUtils;
 import dev.creativequickpick.QuickPickScreen;
-import net.minecraft.Util;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
@@ -13,14 +17,8 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
-import net.minecraft.world.item.Items;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.minecraft.client.resources.language.I18n;
+import net.minecraft.util.Util;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -28,9 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
-@Mod(value = "quickpick_network", dist = Dist.CLIENT)
-@EventBusSubscriber(modid = "quickpick_network", value = Dist.CLIENT)
-public final class NetworkTest {
+public final class NetworkTest implements ClientModInitializer {
     private static final Logger LOG = LogUtils.getLogger();
     private static final int PORT = Integer.getInteger("qp.port", 0);
     private static final String HOST = "127.0.0.1:" + PORT;
@@ -62,20 +58,28 @@ public final class NetworkTest {
         return Files.exists(control.resolve(name));
     }
 
-    @SubscribeEvent
-    public static void frame(RenderFrameEvent.Post event) {
+    @Override
+    public void onInitializeClient() {
+        if (!FabricLoader.getInstance().isDevelopmentEnvironment()) return;
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) ->
+                ScreenEvents.afterExtract(screen).register((s, graphics, x, y, delta) -> frame()));
+        LevelExtractionEvents.END_EXTRACTION.register(context -> {
+            if (Minecraft.getInstance().gui.screen() == null) frame();
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(NetworkTest::tick);
+    }
+
+    private static void frame() {
         if (Util.getMillis() >= after && frames < 4) frames++;
     }
 
-    @SubscribeEvent
-    public static void tick(ClientTickEvent.Post event) {
-        if (FMLEnvironment.production || PORT<1024 || PORT>65535 || phase==Phase.STOPPED) return;
-        Minecraft mc = Minecraft.getInstance();
+    private static void tick(Minecraft mc) {
+        if (PORT<1024 || PORT>65535 || phase==Phase.STOPPED) return;
         try {
-            if (Util.getMillis()>DEADLINE) throw new AssertionError("Timeout in " + phase + " on " + mc.screen);
+            if (Util.getMillis()>DEADLINE) throw new AssertionError("Timeout in " + phase + " on " + mc.gui.screen());
             if (control!=null && ready("abort")) { stop(mc); return; }
-            if (mc.getOverlay()!=null || frames<2) return;
-            if (mc.screen instanceof DisconnectedScreen) throw new AssertionError("Connection lost during " + phase);
+            if (mc.gui.overlay()!=null || frames<2) return;
+            if (mc.gui.screen() instanceof DisconnectedScreen) throw new AssertionError("Connection lost during " + phase);
             run(mc);
         } catch (Exception | AssertionError e) {
             LOG.error("[QP-NET] FAIL in {}", phase, e);
@@ -90,14 +94,14 @@ public final class NetworkTest {
     private static void run(Minecraft mc) throws IOException {
         switch (phase) {
             case TITLE -> {
-                if (!mc.isGameLoadFinished() || !(mc.screen instanceof TitleScreen || mc.screen instanceof AccessibilityOnboardingScreen)) return;
+                if (!mc.isGameLoadFinished() || !(mc.gui.screen() instanceof TitleScreen || mc.gui.screen() instanceof AccessibilityOnboardingScreen)) return;
                 Path dir=mc.gameDirectory.toPath().toAbsolutePath().normalize();
                 if (!dir.endsWith("tester") || mc.level!=null || !mc.getUser().getName().equals("QPTester"))
                     throw new AssertionError("Not the isolated multiplayer test instance");
                 control=dir.getParent().resolve("control");
                 if (!Files.isDirectory(control)) throw new AssertionError("No test controller");
                 images=Files.createDirectories(dir.resolve("screenshots"));
-                mc.setScreen(new TitleScreen());
+                mc.gui.setScreen(new TitleScreen());
                 mc.getLanguageManager().setSelected("zh_cn");
                 resources=mc.reloadResourcePacks();
                 next(Phase.LOADING,0);
@@ -105,16 +109,16 @@ public final class NetworkTest {
             case LOADING -> {
                 if (!resources.isDone()) return;
                 resources.join();
-                check(Items.DIAMOND_PICKAXE.getDescription().getString().equals("钻石镐"),"Loaded Chinese resource names");
+                check(I18n.get("item.minecraft.diamond_pickaxe").equals("钻石镐"),"Loaded Chinese resource names");
                 connect(mc);
                 next(Phase.JOIN,350);
             }
             case JOIN, REJOIN -> {
                 if (mc.player==null || mc.level==null || mc.gameMode==null || mc.getConnection()==null ||
-                        (mc.screen!=null && !(mc.screen instanceof PauseScreen))) return;
+                        (mc.gui.screen()!=null && !(mc.gui.screen() instanceof PauseScreen))) return;
                 check(mc.getSingleplayerServer()==null && !mc.getConnection().getConnection().isMemoryConnection()
                         && mc.getCurrentServer()!=null && HOST.equals(mc.getCurrentServer().ip),"Dedicated TCP connection to loopback");
-                check(mc.gameMode.hasInfiniteItems() && !mc.player.hasPermissions(2),"Creative without operator permissions");
+                check(mc.player.hasInfiniteMaterials() && !mc.player.canUseGameMasterBlocks(),"Creative without operator permissions");
                 if (phase==Phase.JOIN) {
                     signal("tester-ready");
                     next(Phase.READY,100);
@@ -158,9 +162,8 @@ public final class NetworkTest {
                 next(Phase.LEAVE,250);
             }
             case LEAVE -> {
-                mc.level.disconnect();
-                mc.disconnect();
-                mc.setScreen(new TitleScreen());
+                mc.disconnectFromWorld(net.minecraft.network.chat.CommonComponents.GUI_DISCONNECT);
+                mc.gui.setScreen(new TitleScreen());
                 next(Phase.RECONNECT,1700);
             }
             case RECONNECT -> {
@@ -178,22 +181,22 @@ public final class NetworkTest {
                 next(Phase.SURVIVAL,100);
             }
             case SURVIVAL -> {
-                if (mc.gameMode.hasInfiniteItems() || !(mc.screen instanceof InventoryScreen)) return;
-                check(mc.screen.getClass()==InventoryScreen.class,"Server survival mode closed the picker");
-                mc.screen.onClose();
-                mc.setScreen(new InventoryScreen(mc.player));
+                if (mc.player.hasInfiniteMaterials() || !(mc.gui.screen() instanceof InventoryScreen)) return;
+                check(mc.gui.screen().getClass()==InventoryScreen.class,"Server survival mode closed the picker");
+                mc.gui.screen().onClose();
+                mc.gui.setScreen(new InventoryScreen(mc.player));
                 next(Phase.SURVIVAL_OPEN,550);
             }
             case SURVIVAL_OPEN -> {
-                check(!mc.gameMode.hasInfiniteItems() && mc.screen!=null && mc.screen.getClass()==InventoryScreen.class,
+                check(!mc.player.hasInfiniteMaterials() && mc.gui.screen()!=null && mc.gui.screen().getClass()==InventoryScreen.class,
                         "Reopening in survival keeps vanilla inventory");
                 capture(mc,"06-survival");
                 signal("survival-ok");
                 next(Phase.CREATIVE,100);
             }
             case CREATIVE -> {
-                if (!mc.gameMode.hasInfiniteItems()) return;
-                if (mc.screen!=null) mc.screen.onClose();
+                if (!mc.player.hasInfiniteMaterials()) return;
+                if (mc.gui.screen()!=null) mc.gui.screen().onClose();
                 open(mc);
                 next(Phase.CREATIVE_OPEN,500);
             }
@@ -210,7 +213,7 @@ public final class NetworkTest {
     }
 
     private static boolean hasPeer(Minecraft mc) {
-        return mc.getConnection().getOnlinePlayers().stream().anyMatch(p -> p.getProfile().getName().equals("QPObserver"));
+        return mc.getConnection().getOnlinePlayers().stream().anyMatch(p -> p.getProfile().name().equals("QPObserver"));
     }
 
     private static void connect(Minecraft mc) {
@@ -219,22 +222,26 @@ public final class NetworkTest {
     }
 
     private static void open(Minecraft mc) {
-        mc.getToasts().clear();
-        mc.setScreen(new InventoryScreen(mc.player));
+        mc.gui.toastManager().clear();
+        mc.gui.setScreen(new InventoryScreen(mc.player));
         mc.getWindow().setGuiScale(2);
-        picker(mc).resize(mc,mc.getWindow().getGuiScaledWidth(),mc.getWindow().getGuiScaledHeight());
-        check(mc.screen.width==640 && mc.screen.height==360,"Creative QuickPick opened at 640x360");
+        picker(mc).resize(mc.getWindow().getGuiScaledWidth(),mc.getWindow().getGuiScaledHeight());
+        check(mc.gui.screen().width==640 && mc.gui.screen().height==360,"Creative QuickPick opened at 640x360");
     }
 
     private static QuickPickScreen picker(Minecraft mc) {
-        if (mc.screen instanceof QuickPickScreen screen) return screen;
-        throw new AssertionError("Expected QuickPick, found "+mc.screen);
+        if (mc.gui.screen() instanceof QuickPickScreen screen) return screen;
+        throw new AssertionError("Expected QuickPick, found "+mc.gui.screen());
     }
 
     private static void capture(Minecraft mc,String name) throws IOException {
-        try (var image=Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(images.resolve(name+".png"));
-        }
+        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image -> {
+            try (image) {
+                image.writeToFile(images.resolve(name+".png"));
+            } catch (IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        });
     }
 
     private static void check(boolean ok,String label) {
@@ -245,8 +252,7 @@ public final class NetworkTest {
     private static void stop(Minecraft mc) {
         phase=Phase.STOPPED;
         if (mc.level!=null) {
-            mc.level.disconnect();
-            mc.disconnect();
+            mc.disconnectFromWorld(net.minecraft.network.chat.CommonComponents.GUI_DISCONNECT);
         }
         mc.stop();
     }

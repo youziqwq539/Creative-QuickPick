@@ -4,29 +4,28 @@ import com.ibm.icu.text.CollationKey;
 import com.ibm.icu.text.Collator;
 import dev.creativequickpick.data.Settings.Sort;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenCustomHashMap;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.SessionSearchTrees;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackLinkedSet;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.SessionSearchTrees;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.locale.Language;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.CreativeModeTabs;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.ItemStackLinkedSet;
-import net.neoforged.fml.ModList;
-import net.neoforged.neoforge.client.CreativeModeTabSearchRegistry;
-import net.neoforged.neoforge.common.CreativeModeTabRegistry;
 
 /**
  * Client-thread view of the creative tabs built for this player. Treat returned stacks as
@@ -36,7 +35,6 @@ public final class Catalog {
     public record Group(String id, String name, ItemStack icon, List<ItemStack> items, boolean vanilla) {}
 
     private final Pinyin pinyin = new Pinyin();
-    private final Map<List<ItemStack>, CreativeModeTab> tabByItems = new IdentityHashMap<>();
     private final Map<ItemStack, String> names = new Object2ObjectOpenCustomHashMap<>(ItemStackLinkedSet.TYPE_AND_TAG);
     private final Map<ItemStack, String> origins = new Object2ObjectOpenCustomHashMap<>(ItemStackLinkedSet.TYPE_AND_TAG);
     private final Map<ItemStack, Integer> colors = new Object2ObjectOpenCustomHashMap<>(ItemStackLinkedSet.TYPE_AND_TAG);
@@ -72,7 +70,6 @@ public final class Catalog {
         searchContents = null;
         groups = sources = List.of();
         all = available = List.of();
-        tabByItems.clear();
         names.clear();
         origins.clear();
         colors.clear();
@@ -97,11 +94,7 @@ public final class Catalog {
         Set<ItemStack> visible = ItemStackLinkedSet.createTypeAndComponentsSet();
         visible.addAll(all);
         List<Group> tabs = new ArrayList<>();
-        for (CreativeModeTab tab : CreativeModeTabRegistry.getSortedCreativeModeTabs()) {
-            addTab(tab, visible, tabs);
-        }
-        // NeoForge keeps the operator category outside the normal tab ordering.
-        for (CreativeModeTab tab : CreativeModeTabRegistry.getDefaultTabs()) {
+        for (CreativeModeTab tab : CreativeModeTabs.tabs()) {
             addTab(tab, visible, tabs);
         }
         groups = List.copyOf(tabs);
@@ -125,23 +118,31 @@ public final class Catalog {
 
     private void addTab(CreativeModeTab tab, Set<ItemStack> visible, List<Group> tabs) {
         if (tab.getType() != CreativeModeTab.Type.CATEGORY || !tab.hasAnyItems()) return;
-        ResourceLocation key = CreativeModeTabRegistry.getName(tab);
+        Identifier key = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
         if (key == null) return;
         List<ItemStack> items = List.copyOf(tab.getDisplayItems());
         tabs.add(new Group(key.toString(), tab.getDisplayName().getString(), tab.getIconItem(), items,
                 key.getNamespace().equals("minecraft")));
         visible.addAll(items);
-        if (tab.hasSearchBar()) tabByItems.put(items, tab);
     }
 
     private static String creator(ItemStack stack) {
-        // The NeoForge hook understands e.g. modded potions and enchantments on vanilla items.
-        String mod = stack.getItem().getCreatorModId(stack);
-        return mod == null || mod.isBlank() ? BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace() : mod;
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace();
+        if (!id.equals("minecraft")) return id;
+        // A vanilla potion bottle or book can represent a variant registered by a mod.
+        var potion = stack.get(DataComponents.POTION_CONTENTS);
+        if (potion != null && potion.potion().isPresent()) {
+            return potion.potion().get().unwrapKey().map(key -> key.identifier().getNamespace()).orElse(id);
+        }
+        var stored = stack.get(DataComponents.STORED_ENCHANTMENTS);
+        if (stored != null && stored.keySet().size() == 1) {
+            return stored.keySet().iterator().next().unwrapKey().map(key -> key.identifier().getNamespace()).orElse(id);
+        }
+        return id;
     }
 
     private static String modName(String id) {
-        return ModList.get().getModContainerById(id).map(mod -> mod.getModInfo().getDisplayName()).orElse(id);
+        return FabricLoader.getInstance().getModContainer(id).map(mod -> mod.getMetadata().getName()).orElse(id);
     }
 
     public List<ItemStack> search(String query, List<ItemStack> scope) {
@@ -177,7 +178,7 @@ public final class Catalog {
         List<ItemStack> candidates = scope == null ? all : scope;
         if (query.isBlank() || candidates.isEmpty()) return candidates;
         SearchQuery parsed = SearchQuery.parse(query, pinyin, usePinyin);
-        Set<ItemStack> vanilla = vanillaMatches(parsed, candidates);
+        Set<ItemStack> vanilla = vanillaMatches(parsed);
         List<ItemStack> result = new ArrayList<>();
         for (ItemStack stack : candidates) {
             if (stack.isEmpty()) continue;
@@ -192,10 +193,10 @@ public final class Catalog {
                 String mod = origins.computeIfAbsent(stack, Catalog::creator);
                 yield mod.contains(query.text()) || query.matchesName().test(modNames.computeIfAbsent(mod, Catalog::modName));
             }
-            case TAG -> stack.getTags().anyMatch(tag ->
+            case TAG -> stack.tags().anyMatch(tag ->
                     query.matchesId(tag.location().getNamespace(), tag.location().getPath()));
             case ITEM -> {
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
                 yield query.matchesId(id.getNamespace(), id.getPath())
                         || (id.getNamespace().contains(query.namespace()) &&
                         query.matchesName().test(displayName(stack)));
@@ -203,15 +204,14 @@ public final class Catalog {
         };
     }
 
-    private Set<ItemStack> vanillaMatches(SearchQuery query, List<ItemStack> candidates) {
+    private Set<ItemStack> vanillaMatches(SearchQuery query) {
         if (connection == null || query.mode() == SearchQuery.Mode.SOURCE) return Set.of();
         SessionSearchTrees trees = connection.searchTrees();
-        CreativeModeTab tab = tabByItems.getOrDefault(candidates, CreativeModeTabs.searchTab());
         Set<ItemStack> result = ItemStackLinkedSet.createTypeAndComponentsSet();
         if (query.mode() == SearchQuery.Mode.TAG) {
-            result.addAll(trees.creativeTagSearch(CreativeModeTabSearchRegistry.getTagSearchKey(tab)).search(query.text()));
+            result.addAll(trees.creativeTagSearch().search(query.text()));
         } else {
-            result.addAll(trees.creativeNameSearch(CreativeModeTabSearchRegistry.getNameSearchKey(tab)).search(query.text()));
+            result.addAll(trees.creativeNameSearch().search(query.text()));
         }
         return result;
     }

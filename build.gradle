@@ -1,94 +1,91 @@
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.148'
+    id 'net.fabricmc.fabric-loom' version '1.19.4'
 }
 
 group = 'dev.creativequickpick'
 version = mod_version
-base.archivesName = "creative_quickpick-neoforge-1.21.1"
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+base.archivesName = "creative_quickpick-fabric-${minecraft_version}"
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 repositories { mavenCentral() }
 def smoke = providers.gradleProperty('smoke').isPresent()
 def netRole = providers.gradleProperty('netRole').getOrNull()
 def netPort = providers.gradleProperty('netPort').getOrElse('0').toInteger()
 def netSession = providers.gradleProperty('netSession').getOrElse('')
-def clientDir = file('run')
-def releaseJar = file("build/libs/${base.archivesName.get()}-${version}.jar")
+def instance = "run/fabric-${minecraft_version}/${version}"
+def clientDir = "${instance}/client"
+def profile = providers.gradleProperty('profile').getOrElse('plain')
+def driver = null
 if (netRole != null) {
     if (smoke || !(netRole in ['tester','peer']) || !(netSession ==~ /[a-z0-9_-]+/) || !(netPort in 1024..65535)) {
         throw new GradleException('Use the network test launcher with a fresh local session')
     }
-    def source = netRole == 'tester' ? 'network' : 'networkPeer'
-    def testedJar = file("dist/${version}/${releaseJar.name}")
-    if (!testedJar.isFile()) throw new GradleException("Missing release in dist/${version}")
-    layout.buildDirectory = file("build/${source}")
-    clientDir = file("run/${version}/network/${netSession}/${netRole}")
-    sourceSets.main.java.setSrcDirs(["src/${source}/java"])
-    sourceSets.main.resources.setSrcDirs(["src/${source}/resources"])
-    tasks.named('jar') { enabled = false }
-    if (netRole == 'tester') {
-        dependencies { compileOnly files(testedJar) }
-        tasks.register('prepareNetworkTest', Copy) {
-            from testedJar
-            into new File(clientDir, 'mods')
-        }
-    }
-}
-if (smoke) {
-    // The test driver is its own mod. Load the unmodified distribution from mods/.
-    def profile = providers.gradleProperty('profile').getOrElse('plain')
+    driver = netRole == 'tester' ? 'network' : 'networkPeer'
+    clientDir = "${instance}/network/${netSession}/${netRole}"
+} else if (smoke) {
     if (!(profile in ['plain', 'jei', 'emi', 'colors'])) throw new GradleException('Unknown smoke profile')
-    if (!releaseJar.exists()) throw new GradleException('Build the distribution first using gradlew build')
-    clientDir = file("run/${version}/${profile}/run")
-    layout.buildDirectory = file('build/smoke')
-    sourceSets.main.java.setSrcDirs(['src/smoke/java'])
-    sourceSets.main.resources.setSrcDirs(['src/smoke/resources'])
-    dependencies { compileOnly files(releaseJar) }
+    driver = 'smoke'
+    // Each smoke run writes its own settings, hotbar presets and screenshots.
+    clientDir = "${instance}/${profile}/${UUID.randomUUID()}/run"
+}
+
+// Test drivers are separate Fabric mods. Only the tester and smoke client load the shipping JAR.
+if (driver != null) {
+    layout.buildDirectory = file("build/${driver}")
+    sourceSets.main.java.setSrcDirs(["src/${driver}/java"])
+    sourceSets.main.resources.setSrcDirs(["src/${driver}/resources"])
     tasks.named('jar') { enabled = false }
-    tasks.register('prepareSmoke', Copy) {
-        from releaseJar
-        // Keep test instances and their locally installed optional mods separate from the distribution.
-        if (profile != 'plain') {
-            from("run/${profile}/run/mods") { include '*.jar'; exclude 'creative_quickpick-*.jar' }
-        }
-        into new File(clientDir,'mods')
+    if (netRole != 'peer') {
+        def release = file("build/libs/${base.archivesName.get()}-${version}.jar")
+        if (!release.isFile()) throw new GradleException('Build the distribution first using gradlew build')
+        dependencies { implementation files(release) }
     }
 }
-neoForge {
-    version = neo_version
+
+loom {
+    if (driver == null) accessWidenerPath = file('src/main/resources/creative_quickpick.classtweaker')
     runs {
         client {
-            client()
-            gameDirectory = clientDir
-            if (smoke && clientDir.parentFile.name == 'colors') systemProperty 'qp.colors', 'true'
-            programArguments.addAll '--width', '1280', '--height', (smoke && clientDir.parentFile.name == 'plain' ? '960' : '720')
+            runDir clientDir
+            programArgs '--width', '1280', '--height', (smoke && (profile == 'plain' || project.hasProperty('tall')) ? '960' : '720')
+            if (smoke && profile == 'jei') property 'qp.jei', 'true'
+            if (smoke && profile == 'colors') property 'qp.colors', 'true'
             if (netRole != null) {
-                programArguments.addAll '--username', (netRole == 'tester' ? 'QPTester' : 'QPObserver')
-                systemProperty 'qp.port', netPort.toString()
-                jvmArguments.addAll '-Xmx2500m', '-XX:ActiveProcessorCount=4'
+                programArgs '--username', (netRole == 'tester' ? 'QPTester' : 'QPObserver')
+                property 'qp.port', netPort.toString()
+                vmArgs '-Xmx2500m', '-XX:ActiveProcessorCount=4'
             }
         }
     }
-    mods {
-        if (netRole == 'tester') {
-            quickpick_network { sourceSet sourceSets.main }
-        } else if (netRole == 'peer') {
-            quickpick_peer { sourceSet sourceSets.main }
-        } else if (smoke) {
-            quickpick_test { sourceSet sourceSets.main }
-        } else {
-            creative_quickpick { sourceSet sourceSets.main }
+}
+
+if (smoke) {
+    tasks.named('runClient') {
+        if (profile != 'plain') {
+            doFirst {
+                copy {
+                    from "${instance}/${profile}/mods"
+                    include '*.jar'
+                    exclude 'creative_quickpick-*.jar'
+                    into "${clientDir}/mods"
+                }
+            }
+        }
+        doLast {
+            def log = file("${clientDir}/logs/latest.log")
+            if (!log.isFile() || !log.getText('UTF-8').contains('[QP-SMOKE] Finished with 0 failure(s)')) {
+                throw new GradleException("Smoke test failed or stopped early. See ${log}")
+            }
         }
     }
 }
-if (smoke) tasks.named('runClient') { dependsOn 'prepareSmoke' }
-if (netRole == 'tester') tasks.named('runClient') { dependsOn 'prepareNetworkTest' }
 
 dependencies {
-    testImplementation 'com.google.code.gson:gson:2.10.1'
-    testImplementation 'org.slf4j:slf4j-api:2.0.9'
-    testImplementation 'com.ibm.icu:icu4j:73.2'
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -96,7 +93,8 @@ dependencies {
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.named('test') { useJUnitPlatform() }
 tasks.named('processResources') {
-    inputs.property('version', project.version)
-    filesMatching('META-INF/neoforge.mods.toml') { expand(version: project.version) }
+    def metadata = [version: project.version, minecraft: minecraft_version, loader: loader_version, api: fabric_version]
+    inputs.properties(metadata)
+    filesMatching('fabric.mod.json') { expand(metadata) }
 }
 tasks.named('jar') { from('LICENSE') { into 'META-INF' } }

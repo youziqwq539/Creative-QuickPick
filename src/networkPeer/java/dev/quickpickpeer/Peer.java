@@ -1,10 +1,11 @@
 package dev.quickpickpeer;
 
 import com.mojang.logging.LogUtils;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import net.minecraft.Util;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
@@ -17,21 +18,16 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.util.Util;
 import net.minecraft.world.item.Items;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.ModList;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import org.slf4j.Logger;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 /** Development-only loopback peer with no dependency on the mod under test. */
-@Mod(value = "quickpick_peer", dist = Dist.CLIENT)
-@EventBusSubscriber(modid = "quickpick_peer", value = Dist.CLIENT)
-public final class Peer {
+public final class Peer implements ClientModInitializer {
     private static final Logger LOG = LogUtils.getLogger();
     private static final int PORT = Integer.getInteger("qp.port", 0);
     private static final String HOST = "127.0.0.1";
@@ -40,26 +36,34 @@ public final class Peer {
     private static boolean ready, sawTester, sawPickaxe, finished;
     private static int frames, emptyChecks;
 
-    @SubscribeEvent
-    public static void frame(RenderFrameEvent.Post event) {
-        if (!finished && !FMLEnvironment.production) frames++;
+    @Override
+    public void onInitializeClient() {
+        if (!FabricLoader.getInstance().isDevelopmentEnvironment()) return;
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) ->
+                ScreenEvents.afterExtract(screen).register((s, graphics, x, y, delta) -> frame()));
+        LevelExtractionEvents.END_EXTRACTION.register(context -> {
+            if (Minecraft.getInstance().gui.screen() == null) frame();
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(Peer::tick);
     }
 
-    @SubscribeEvent
-    public static void tick(ClientTickEvent.Post event) {
-        if (finished || FMLEnvironment.production) return;
-        Minecraft mc = Minecraft.getInstance();
+    private static void frame() {
+        if (!finished) frames++;
+    }
+
+    private static void tick(Minecraft mc) {
+        if (finished) return;
         try {
             if (PORT <= 0 || PORT > 65535 || !"QPObserver".equals(mc.getUser().getName())
-                    || ModList.get().isLoaded("creative_quickpick")) {
+                    || FabricLoader.getInstance().isModLoaded("creative_quickpick")) {
                 finished = true;
                 LOG.error("[QP-PEER] Refusing unexpected instance, username, mod list or port");
                 return;
             }
-            if (Util.getMillis() > DEADLINE) throw new IllegalStateException("Timed out on " + mc.screen);
+            if (Util.getMillis() > DEADLINE) throw new IllegalStateException("Timed out on " + mc.gui.screen());
             if (control == null) {
-                if (!mc.isGameLoadFinished() || mc.getOverlay() != null) return;
-                if (!(mc.screen instanceof TitleScreen || mc.screen instanceof AccessibilityOnboardingScreen)) return;
+                if (!mc.isGameLoadFinished() || mc.gui.overlay() != null) return;
+                if (!(mc.gui.screen() instanceof TitleScreen || mc.gui.screen() instanceof AccessibilityOnboardingScreen)) return;
                 if (mc.level != null || mc.getConnection() != null) return;
                 control = mc.gameDirectory.toPath().toAbsolutePath().normalize().getParent().resolve("control");
                 Files.createDirectories(control);
@@ -68,7 +72,7 @@ public final class Peer {
                 ConnectScreen.startConnecting(new TitleScreen(), mc, new ServerAddress(HOST, PORT), data, false, null);
                 return;
             }
-            if (mc.screen instanceof DisconnectedScreen disconnected) {
+            if (mc.gui.screen() instanceof DisconnectedScreen disconnected) {
                 throw new IllegalStateException(disconnected.getNarrationMessage().getString());
             }
             if (mc.player != null && mc.level != null && mc.gameMode != null && mc.getConnection() != null) {
@@ -76,14 +80,14 @@ public final class Peer {
                     throw new IllegalStateException("Unexpected observer inventory contents");
                 }
                 emptyChecks++;
-                if (mc.screen instanceof PauseScreen) mc.setScreen(null);
-                if (!ready && mc.getOverlay() == null && mc.screen == null) {
-                    if (!mc.gameMode.hasInfiniteItems()) return;
-                    mc.setScreen(new InventoryScreen(mc.player));
-                    if (mc.screen == null || mc.screen.getClass() != CreativeModeInventoryScreen.class) {
-                        throw new IllegalStateException("Wrong inventory " + mc.screen);
+                if (mc.gui.screen() instanceof PauseScreen) mc.gui.setScreen(null);
+                if (!ready && mc.gui.overlay() == null && mc.gui.screen() == null) {
+                    if (!mc.player.hasInfiniteMaterials()) return;
+                    mc.gui.setScreen(new InventoryScreen(mc.player));
+                    if (mc.gui.screen() == null || mc.gui.screen().getClass() != CreativeModeInventoryScreen.class) {
+                        throw new IllegalStateException("Wrong inventory " + mc.gui.screen());
                     }
-                    mc.screen.onClose();
+                    mc.gui.screen().onClose();
                     LOG.info("[QP-PEER] OK Vanilla CreativeModeInventoryScreen on QPObserver");
                     ready = true;
                     Files.writeString(control.resolve("peer-ready"), "QPObserver");
@@ -109,19 +113,23 @@ public final class Peer {
             sawTester = true;
             LOG.info("[QP-PEER] OK QPTester present in server player list");
         }
-        var other = mc.level.getPlayerByUUID(tester.getProfile().getId());
+        var other = mc.level.getPlayerByUUID(tester.getProfile().id());
         if (other == null || other == mc.player) return;
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, other.position().add(0, 1, 0));
-        mc.getToasts().clear();
+        mc.gui.toastManager().clear();
         if (!other.getMainHandItem().is(Items.DIAMOND_PICKAXE)) {
             frames = 0;
             return;
         }
-        if (frames < 3 || mc.screen != null || mc.getOverlay() != null) return;
+        if (frames < 3 || mc.gui.screen() != null || mc.gui.overlay() != null) return;
         Path file = Files.createDirectories(mc.gameDirectory.toPath().resolve("screenshots")).resolve("peer.png");
-        try (var snapshot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            snapshot.writeToFile(file);
-        }
+        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image -> {
+            try (image) {
+                image.writeToFile(file);
+            } catch (IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        });
         sawPickaxe = true;
         LOG.info("[QP-PEER] OK QPTester holds minecraft:diamond_pickaxe, distance {}, screenshot {}",
                 mc.player.distanceTo(other), file);
@@ -132,8 +140,7 @@ public final class Peer {
         finished = true;
         try {
             if (mc.level != null) {
-                mc.level.disconnect();
-                mc.disconnect();
+                mc.disconnectFromWorld(net.minecraft.network.chat.CommonComponents.GUI_DISCONNECT);
             }
         } finally {
             mc.stop();

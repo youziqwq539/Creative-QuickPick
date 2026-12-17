@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "creative_quickpick",
+  "version": "${version}",
+  "name": "Creative QuickPick",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.creativequickpick.CreativeQuickPick"
+    ]
+  },
+  "license": "MIT",
+  "description": "A client-side creative inventory with color, type and name sorting, resizable grids, custom categories and Chinese pinyin search.",
+  "icon": "creative_quickpick.png",
+  "mixins": [
+    "creative_quickpick.mixins.json"
+  ],
+  "accessWidener": "creative_quickpick.classtweaker",
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=25",
+    "fabric-api": ">=${api}"
+  }
+}

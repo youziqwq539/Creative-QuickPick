@@ -1,6 +1,6 @@
 """Exercise the release JAR over loopback TCP with two isolated dev clients.
 
-Requires a local Minecraft 1.21.1 vanilla server JAR and an initialized, dedicated
+Requires a local Minecraft 26.3 vanilla server JAR and an initialized, dedicated
 test directory. Never accepts the license or connects to an external server.
 """
 import hashlib
@@ -15,9 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = re.search(r"(?m)^mod_version=(.+)$", (ROOT / 'gradle.properties').read_text()).group(1).strip()
-BASE = ROOT / 'run' / VERSION / 'network'
+BASE = ROOT / 'run' / 'fabric-26.3' / VERSION / 'network'
 SERVER = BASE / 'vanilla'
-JAR = Path.home() / '.gradle/caches/neoformruntime/artifacts/minecraft_1.21.1_server.jar'
+JAR = Path.home() / '.gradle/caches/fabric-loom/26.3/minecraft-server.jar'
 JAVA = Path(os.environ['JAVA_HOME']) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
 WRAPPER = ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
 SESSION = 'local-' + uuid.uuid4().hex[:10]
@@ -28,8 +28,8 @@ TESTER = 'QPTester'
 PEER = 'QPObserver'
 
 def configure(port):
-    if hashlib.sha1(JAR.read_bytes()).hexdigest() != '59353fb40c36d304f2035d51e7d6e6baa98dc05c':
-        raise RuntimeError('Expected the original 1.21.1 server.jar')
+    if hashlib.sha1(JAR.read_bytes()).hexdigest() != '33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c':
+        raise RuntimeError('Expected the original 26.3 server.jar')
     if not (SERVER / 'eula.txt').is_file() or 'eula=true' not in (SERVER / 'eula.txt').read_text().splitlines():
         raise RuntimeError('An authorized, initialized vanilla test server is required')
     if SERVER.is_symlink() or SERVER.resolve() != SERVER or (SERVER / 'mods').exists() or (SERVER / 'plugins').exists():
@@ -74,6 +74,19 @@ def launch(role,args,cwd):
         return subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE if role=='server' else subprocess.DEVNULL,
             stdout=out, stderr=subprocess.STDOUT, creationflags=QUIET)
 
+def stack_value(stack):
+    item = re.search(r'\bid:\s*"minecraft:([^"]+)"', stack).group(1)
+    count = re.search(r'\bcount:\s*(\d+)', stack)
+    return item, int(count.group(1)) if count else 1
+
+def inventory_slots(raw):
+    # These checks use plain stacks only. Armor and offhand are stored in equipment in 26.3.
+    slots = {}
+    for stack in re.findall(r'\{([^{}]+)\}', raw):
+        number = int(re.search(r'\bSlot:\s*(\d+)b?', stack).group(1))
+        slots[number] = stack_value(stack)
+    return slots
+
 def run():
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1',0))
@@ -112,21 +125,22 @@ def run():
         return line.split(needle,1)[1].strip()
     def inventory(name,expected):
         raw = query('data get entity '+name+' Inventory',name+' has the following entity data:')
-        actual = {}
-        for stack in re.findall(r'\{([^{}]+)\}',raw):
-            number = int(re.search(r'Slot:\s*(-?\d+)b',stack).group(1))
-            item = re.search(r'id:\s*"minecraft:([^"]+)"',stack).group(1)
-            count = int(re.search(r'count:\s*(\d+)',stack).group(1))
-            actual[number]=(item,count)
-        if actual!=expected or (not expected and raw!='[]'):
+        actual = inventory_slots(raw)
+        if actual != expected or (not expected and raw != '[]'):
             raise AssertionError(f'{name} expected {expected}, got {raw}')
+    def equipment(name):
+        raw = query('data get entity '+name+' equipment',name+' has the following entity data:')
+        actual = {slot: stack_value(stack)
+                  for slot, stack in re.findall(r'(\w+):\s*\{([^{}]+)\}', raw)}
+        if actual != {'head': ('diamond_helmet', 1), 'offhand': ('torch', 1)}:
+            raise AssertionError(f'{name} unexpected equipment: {raw}')
     ok=False
     try:
         wait_for(lambda:'Done (' in read_log('server'),'Vanilla server online',80)
         if f'127.0.0.1:{port}' not in read_log('server'):
             raise RuntimeError('Missing loopback bind confirmation')
-        command('gamerule doMobSpawning false')
-        command('gamerule doDaylightCycle false')
+        command('gamerule minecraft:spawn_mobs false')
+        command('gamerule minecraft:advance_time false')
         command('time set noon')
         for role in ('peer','tester'):
             # Gradle tracks the previous compileJava outputs per project cache.
@@ -153,8 +167,9 @@ def run():
         inventory(PEER,{})
         mark('first-ok')
         sync('equipped')
-        items.update({8:('oak_log',1),103:('diamond_helmet',1),-106:('torch',1)})
+        items[8] = ('oak_log', 1)
         inventory(TESTER,items)
+        equipment(TESTER)
         inventory(PEER,{})
         command('save-all flush')
         time.sleep(.6)
@@ -163,13 +178,16 @@ def run():
         if read_log('server').count('QPTester joined the game')!=2:
             raise AssertionError('Expected an actual second login')
         inventory(TESTER,items)
+        equipment(TESTER)
         inventory(PEER,{})
         command('gamemode survival QPTester')
         sync('survival-ok')
         inventory(TESTER,items)
+        equipment(TESTER)
         command('gamemode creative QPTester')
         sync('tester-ok')
         inventory(TESTER,items)
+        equipment(TESTER)
         inventory(PEER,{})
         mark('finish')
         for name,p in clients.items():

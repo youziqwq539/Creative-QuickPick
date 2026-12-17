@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "quickpick_network",
+  "version": "${version}",
+  "name": "quickpick_network",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.quickpicknetwork.NetworkTest"
+    ]
+  },
+  "license": "MIT",
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=25",
+    "fabric-api": ">=${api}",
+    "creative_quickpick": "${version}"
+  }
+}

@@ -1,13 +1,14 @@
 package dev.creativequickpick.data;
 
 import com.google.gson.JsonParseException;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +36,7 @@ public final class Library {
     public final Settings settings;
 
     public Library() {
-        this(FMLPaths.CONFIGDIR.get().resolve("creative_quickpick"),
+        this(FabricLoader.getInstance().getConfigDir().resolve("creative_quickpick"),
                 () -> Minecraft.getInstance().level.registryAccess());
     }
 
@@ -173,13 +174,12 @@ public final class Library {
         if (stack == null || stack.isEmpty()) return null;
         String id = itemId(stack);
         try {
-            // SNBT sorts compound keys and preserves NBT numeric types. The single-item
-            // codec omits the outer count while retaining counts inside containers.
+            // Persist only component differences. The outer stack count is not part of its identity.
             String components = null;
-            if (!stack.isComponentsPatchEmpty()) {
-                CompoundTag tag = (CompoundTag) ItemStack.SINGLE_ITEM_CODEC.encodeStart(
-                        registries.get().createSerializationContext(NbtOps.INSTANCE), stack).getOrThrow();
-                if (tag.contains("components")) components = tag.getCompound("components").toString();
+            if (!stack.getComponentsPatch().isEmpty()) {
+                CompoundTag patch = (CompoundTag) DataComponentPatch.CODEC.encodeStart(
+                        registries.get().createSerializationContext(NbtOps.INSTANCE), stack.getComponentsPatch()).getOrThrow();
+                if (!patch.isEmpty()) components = patch.toString();
             }
             Ref ref = new Ref(id, components);
             available.computeIfAbsent(ref, key -> stack.copyWithCount(1));

@@ -82,7 +82,24 @@ class JsonFileTest {
         assertEquals(0xff784e, settings.accent);
         assertEquals(175, settings.duration);
         assertTrue(settings.globalSearch && settings.pinyin && settings.remember);
-        assertFalse(settings.reserveSpace);
+        assertEquals(Settings.RecipeSidebar.AUTO, settings.recipeSidebar);
+    }
+
+    @Test void recipeSidebarMigratesAndPersistsExplicitOptOut() throws IOException {
+        Path path = root.resolve("settings.json");
+        Files.writeString(path, "{\"reserveSpace\":false,\"slotSize\":23}");
+        Settings automatic = open().load(Settings::new, Settings::normalize);
+        assertEquals(Settings.RecipeSidebar.AUTO, automatic.recipeSidebar);
+        assertEquals(23, automatic.slotSize);
+        Files.writeString(path, "{\"reserveSpace\":true}");
+        Settings settings = open().load(Settings::new, Settings::normalize);
+        assertEquals(Settings.RecipeSidebar.RESERVE, settings.recipeSidebar);
+        for (var choice : Settings.RecipeSidebar.values()) {
+            settings.recipeSidebar = choice;
+            open().save(settings);
+            assertFalse(Files.readString(path).contains("reserveSpace"));
+            assertEquals(choice, open().load(Settings::new, Settings::normalize).recipeSidebar);
+        }
     }
 
     @Test

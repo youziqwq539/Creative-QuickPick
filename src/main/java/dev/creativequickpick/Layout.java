@@ -6,8 +6,12 @@ import dev.creativequickpick.data.Settings;
 record Layout(int left, int top, int panelWidth, int panelHeight, int expandedSide, int side, int slotSize) {
     static final int STEP = 18, NAV = 20;
     static final int ICONS = 29;
+    private static final int MIN_PANEL = ICONS + 7 + 9 * STEP + 11;
+    private static final int TIGHT_PANEL = ICONS + 2 + 9 * STEP + 7;
+    private static final int JEI_RIGHT = 4 * STEP + 12; // Four columns and both six-pixel insets.
+    private static final int JEI_LEFT = 42 + 12; // Bookmark and history buttons, including insets.
 
-    static Layout fit(int width, int height, Settings settings) {
+    private static Layout fitPanel(int width, int height, Settings settings, boolean reserve) {
         int maxWidth = switch (settings.size) {
             case AUTO -> 718;
             case MEDIUM -> 488;
@@ -20,9 +24,9 @@ record Layout(int left, int top, int panelWidth, int panelHeight, int expandedSi
         };
         int pad = Math.clamp(width / 38, 4, 18);
         int budget = Math.min(maxWidth, width - 2 * pad);
-        if (settings.reserveSpace) {
-            int margin = Math.min(112, Math.max(pad, (width - 246) / 2));
-            budget = Math.min(budget, width - 2 * margin);
+        if (reserve) {
+            int margin = Math.clamp((width - 246) / 2, JEI_RIGHT, 112);
+            budget = Math.min(budget, Math.max(MIN_PANEL, width - 2 * margin));
         }
         // Anchor the panel to the original 18-pixel layout. Zooming the catalogue or
         // shrinking the sidebar redistributes the inner area without moving the panel.
@@ -31,8 +35,29 @@ record Layout(int left, int top, int panelWidth, int panelHeight, int expandedSi
         int baseRows = Math.clamp((height - 2 * Math.min(12, pad) - 68) / STEP, 1, maxRows);
         int h = baseRows * STEP + 68;
         int w = expanded + 18 + baseCols * STEP;
-        return new Layout((width - w) / 2, (height - h) / 2, w, h, expanded,
+        // At 320px, trim only the grid insets so three JEI columns and all nine hotbar slots fit.
+        if (reserve && width < MIN_PANEL + JEI_LEFT + 3 * STEP + 12) w = TIGHT_PANEL;
+        int left = (width - w) / 2;
+        // At high GUI scales, give the item list the extra space before centering.
+        if (reserve) left = Math.min(left, Math.max(JEI_LEFT, width - w - JEI_RIGHT));
+        return new Layout(left, (height - h) / 2, w, h, expanded,
                 settings.sidebarCollapsed ? ICONS : expanded, settings.slotSize);
+    }
+
+    static Layout fit(int width, int height, Settings settings, int toolbar, boolean jeiLoaded) {
+        boolean reserve = switch (settings.recipeSidebar) {
+            case AUTO -> jeiLoaded;
+            case QUICK_PICK -> false;
+            case RESERVE -> true;
+        };
+        Layout base = fitPanel(width, height, settings, reserve);
+        if (toolbar <= base.top) return base;
+        // Use existing top/bottom margins first. Only take grid rows if necessary.
+        if (base.panelHeight + toolbar + 3 > height)
+            base = fitPanel(width, height - toolbar + 6, settings, reserve);
+        int y = Math.max(toolbar, (height + toolbar - base.panelHeight) / 2);
+        return new Layout(base.left, y, base.panelWidth, base.panelHeight,
+                base.expandedSide, base.side, base.slotSize);
     }
 
     Layout withSide(int value) {
@@ -42,7 +67,7 @@ record Layout(int left, int top, int panelWidth, int panelHeight, int expandedSi
     boolean canFold() { return expandedSide > ICONS; }
     Rect foldButton() { return new Rect(gx(), top+5, 16, 17); }
     int navRows() { return (panelHeight - 74) / NAV; }
-    int bodyWidth() { return panelWidth - side - 18; }
+    int bodyWidth() { return end() - gx(); }
     int bodyHeight() { return panelHeight - 68; }
     int cols() { return bodyWidth() / slotSize; }
     int rows() { return bodyHeight() / slotSize; }
@@ -52,10 +77,13 @@ record Layout(int left, int top, int panelWidth, int panelHeight, int expandedSi
     int gridX(boolean saved) { return saved ? savedX() : gx(); }
     int right() { return left + panelWidth(); }
     int bottom() { return top + panelHeight; }
-    int gx() { return left + side + 7; }
+    int gx() { return left + side + (panelWidth == TIGHT_PANEL ? 2 : 7); }
     // Leave three pixels for the animated category entrance above the footer.
     int gy() { return top + 26; }
-    int end() { return right() - 11; }
+    int end() { return right() - (panelWidth == TIGHT_PANEL ? 7 : 11); }
+    Rect gridTrack(boolean saved) {
+        return new Rect(end()+1, gy(), Math.min(8, right()-end()-1), rows(saved)*step(saved));
+    }
     int hotY() { return bottom() - 24; }
     int navY() { return top + 46; }
     boolean compact() { return side < 80; }

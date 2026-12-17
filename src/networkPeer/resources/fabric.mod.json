@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "quickpick_peer",
+  "version": "${version}",
+  "name": "quickpick_peer",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.quickpickpeer.Peer"
+    ]
+  },
+  "license": "MIT",
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=25",
+    "fabric-api": ">=${api}"
+  }
+}
